@@ -264,8 +264,10 @@
                 <div class="text-sm text-gray-400">{project.path}</div>
               </div>
               {#if project.has_workspace_file}
-                <div class="text-xs bg-green-600 px-2 py-1 rounded">
-                  .code-workspace
+                <div class="absolute top-3 right-3">
+                  <div class="text-xs bg-green-600 px-2 py-1 rounded">
+                    .code-workspace
+                  </div>
                 </div>
               {/if}
               <div
@@ -279,7 +281,7 @@
                     e.stopPropagation();
                     openVSCode(project, false);
                   }}
-                  class="hover:text-blue-400 transition-colors"
+                  class="function-button hover:bg-blue-400!"
                 >
                   <i class="bi bi-file-code-fill"></i>
                 </button>
@@ -291,7 +293,7 @@
                     e.stopPropagation();
                     openITerm(project, false);
                   }}
-                  class="hover:text-green-400 transition-colors"
+                  class="function-button hover:bg-green-400!"
                 >
                   <i class="bi bi-terminal-fill"></i>
                 </button>
@@ -303,7 +305,7 @@
                     e.stopPropagation();
                     openGitHub(project);
                   }}
-                  class="hover:text-purple-400 transition-colors"
+                  class="function-button hover:bg-purple-400!"
                 >
                   <i class="bi bi-github"></i>
                 </button>
@@ -315,7 +317,7 @@
                     e.stopPropagation();
                     openGitHubPRs(project);
                   }}
-                  class="hover:text-orange-400 transition-colors"
+                  class="function-button hover:bg-orange-400!"
                 >
                   <i class="bi bi-git"></i>
                 </button>
@@ -331,16 +333,16 @@
 
       <!-- ヘルプ（固定） -->
       <div
-        class="flex-shrink-0 p-4 bg-gray-800 border-t border-gray-700 text-sm text-gray-400"
+        class="flex-shrink-0 p-3 bg-gray-800 border-t border-gray-700 text-sm text-gray-300"
       >
-        <div class="flex gap-6">
-          <span>↑↓ Navigate</span>
-          <span>Enter VSCode</span>
-          <span>Shift+Enter iTerm</span>
-          <span>Option+Enter Both</span>
-          <span>Ctrl+G GitHub</span>
-          <span>Ctrl+R Pull Requests</span>
-          <span>Esc Quit</span>
+        <div class="text-xs">
+          <span class="tip">↑↓: Navigate</span>
+          <span class="tip">Enter: VSCode</span>
+          <span class="tip">Shift+Enter: iTerm</span>
+          <span class="tip">Option+Enter: Both</span>
+          <span class="tip">Ctrl+G: GitHub</span>
+          <span class="tip">Ctrl+R: Pull Requests</span>
+          <span class="tip">Esc Quit</span>
         </div>
       </div>
     </div>
@@ -357,6 +359,10 @@
 </main>
 
 <style>
+  @reference "tailwindcss";
+  .function-button {
+    @apply w-8 h-8 cursor-pointer rounded-full flex justify-center items-center bg-gray-100 text-gray-800 transition-colors z-20;
+  }
   .project-row {
     .hover-menu {
       display: none;
@@ -366,5 +372,8 @@
         display: flex;
       }
     }
+  }
+  .tip {
+    @apply bg-gray-700 px-1 py-0.5 rounded inline-block mr-1 mb-1;
   }
 </style>
