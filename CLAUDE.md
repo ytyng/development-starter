@@ -3,7 +3,7 @@
 
 ## 概要
 
-${HOME}/workspace 内のプロジェクトを素早く開くためのランチャー Tauri アプリケーション。
+${HOME}/workspace 内のプロジェクトを素早く開くためのランチャー Tauri アプリケーション。VSCode や iTerm での開発環境起動、GitHub ページアクセスをキーボードショートカットで高速実行可能。
 
 ## フレームワーク・技術スタック
 
@@ -34,24 +34,44 @@ development-starter/
 
 ## 主要機能
 
-### コマンドライン引数処理
+### アイコン作成情報
 
-`clap` ライブラリを使用して以下のオプションをサポート：
+アプリアイコンは icon-creator MCP を使用して作成：
 
-- `--multiline` / `-m`: 改行で分割
-- `--split-empty-line[=N]` / `-s [N]`: N行以上の空行で分割（デフォルト1）
-- `--json` / `-j`: JSON形式で解析
+```
+pictogram: "code"
+background_color: "#4a6b5a" (緑と青の中間色)
+pictogram_color: "#ffffff" (白)
+size: 1024
+margin_percent: 10
+```
 
-### データ処理モード
+1024x1024 基準画像から sips でリサイズして各サイズを生成し、iconutil で .icns ファイルを作成。
 
-1. **normal**: そのままのテキストを表示
-2. **multiline**: 改行で分割して各行をボタン化
-3. **split-empty-line**: 指定した数の空行で分割してセクション化
-4. **json**: JSON配列を解析してlabel/textペアを生成
+### 主要機能
+
+- **プロジェクト検索**: インクリメンタル検索でプロジェクトを素早く絞り込み
+- **アプリケーション起動**: VSCode/iTerm を選択プロジェクトで起動
+- **GitHub 連携**: プロジェクトの GitHub ページ・PR ページを開く
+- **キーボード操作**: 全機能をキーボードショートカットで実行可能
+
+#### キーボードショートカット
+
+- `↑↓`: プロジェクト選択移動  
+- `Enter`: VSCode で開く
+- `Shift+Enter`: iTerm で開く
+- `Option+Enter`: VSCode と iTerm 両方で開く
+- `g`: GitHub ページを開く
+- `p`: GitHub Pull Requests ページを開く
+- `Esc`: アプリ終了
 
 ### Tauri コマンド
 
-- `get_clipboard_data`: フロントエンドからバックエンドのデータを取得
+- `get_projects`: ワークスペースフォルダをスキャンしてプロジェクト一覧を取得
+- `open_vscode`: VSCode でプロジェクトを開く
+- `open_iterm`: iTerm でプロジェクトディレクトリを開く  
+- `open_github`: GitHub プロジェクトページを開く
+- `open_github_prs`: GitHub Pull Requests ページを開く
 
 ## 依存関係
 
@@ -63,10 +83,6 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-clap = { version = "4", features = ["derive"] }
-
-[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
-tauri-plugin-cli = "2.4.0"
 ```
 
 ### Node.js (package.json)
@@ -89,12 +105,7 @@ npm run tauri build
 
 ### テスト
 
-```bash
-# 各テストスクリプトを実行
-./tests/simple-text.sh
-./tests/multi-line-text.sh  
-./tests/json.sh
-```
+現在はテストスクリプトは削除済み。手動テストでアプリケーション動作確認を実施。
 
 ## コーディングルール
 
