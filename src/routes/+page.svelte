@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { exit } from "@tauri-apps/plugin-process";
   import { onMount } from "svelte";
 
   interface ProjectItem {
@@ -50,7 +51,7 @@
   });
 
   // キーボードイベントハンドラ
-  function handleKeydown(event: KeyboardEvent) {
+  async function handleKeydown(event: KeyboardEvent) {
     if (!appData || filteredProjects.length === 0) return;
 
     const currentProject = filteredProjects[selectedIndex];
@@ -125,7 +126,7 @@
 
       case "Escape":
         event.preventDefault();
-        quitApp();
+        await quitApp();
         break;
     }
   }
@@ -139,7 +140,7 @@
       });
       // プロジェクトを開いた後、指定された場合はアプリを終了
       if (shouldQuit) {
-        quitApp();
+        await quitApp();
       }
     } catch (e) {
       console.error("Failed to open VSCode:", e);
@@ -151,7 +152,7 @@
       await invoke("open_iterm", { projectPath: project.path });
       // プロジェクトを開いた後、指定された場合はアプリを終了
       if (shouldQuit) {
-        quitApp();
+        await quitApp();
       }
     } catch (e) {
       console.error("Failed to open iTerm:", e);
@@ -166,7 +167,7 @@
         openVSCode(project, false),
         openITerm(project, false),
       ]);
-      quitApp();
+      await quitApp();
     } catch (e) {
       console.error("Failed to open applications:", e);
     }
@@ -188,8 +189,12 @@
     }
   }
 
-  function quitApp() {
-    window.close();
+  async function quitApp() {
+    try {
+      await exit(0);
+    } catch (error) {
+      console.error("Failed to exit app:", error);
+    }
   }
 
   let searchInputRef = $state<HTMLInputElement>();

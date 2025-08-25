@@ -22,7 +22,6 @@ pub struct AppState {
     pub data: Mutex<Option<AppData>>,
 }
 
-
 #[tauri::command]
 fn get_projects(state: State<AppState>) -> Result<AppData, String> {
     println!("get_projects called");
@@ -30,7 +29,10 @@ fn get_projects(state: State<AppState>) -> Result<AppData, String> {
 
     match &*data {
         Some(app_data) => {
-            println!("Returning app_data with {} projects", app_data.projects.len());
+            println!(
+                "Returning app_data with {} projects",
+                app_data.projects.len()
+            );
             Ok(app_data.clone())
         }
         None => {
@@ -43,16 +45,17 @@ fn get_projects(state: State<AppState>) -> Result<AppData, String> {
 #[tauri::command]
 fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String, String> {
     println!("Opening VSCode for project: {}", project_path);
-    
+
     if has_workspace_file {
         // .code-workspace ファイルを探す
         let entries = fs::read_dir(&project_path)
             .map_err(|e| format!("Failed to read project directory: {}", e))?;
-        
+
         for entry in entries {
             if let Ok(entry) = entry {
                 let path = entry.path();
-                if path.extension()
+                if path
+                    .extension()
                     .and_then(|ext| ext.to_str())
                     .map(|ext| ext == "code-workspace")
                     .unwrap_or(false)
@@ -66,7 +69,7 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
             }
         }
     }
-    
+
     // workspace file が見つからない場合やhas_workspace_fileがfalseの場合はフォルダを開く
     std::process::Command::new("code")
         .arg(&project_path)
@@ -78,7 +81,7 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
 #[tauri::command]
 fn open_iterm(project_path: String) -> Result<String, String> {
     println!("Opening iTerm for project: {}", project_path);
-    
+
     // iTerm を開いて指定フォルダでターミナルを起動
     let script = format!(
         r#"tell application "iTerm"
@@ -89,7 +92,7 @@ fn open_iterm(project_path: String) -> Result<String, String> {
 end tell"#,
         project_path
     );
-    
+
     std::process::Command::new("osascript")
         .arg("-e")
         .arg(&script)
@@ -101,9 +104,9 @@ end tell"#,
 #[tauri::command]
 fn open_github(project_name: String) -> Result<String, String> {
     println!("Opening GitHub for project: {}", project_name);
-    
+
     let github_url = format!("https://github.com/ytyng/{}", project_name);
-    
+
     std::process::Command::new("open")
         .arg(&github_url)
         .spawn()
@@ -114,9 +117,9 @@ fn open_github(project_name: String) -> Result<String, String> {
 #[tauri::command]
 fn open_github_prs(project_name: String) -> Result<String, String> {
     println!("Opening GitHub PRs for project: {}", project_name);
-    
+
     let github_url = format!("https://github.com/ytyng/{}/pulls", project_name);
-    
+
     std::process::Command::new("open")
         .arg(&github_url)
         .spawn()
@@ -126,55 +129,57 @@ fn open_github_prs(project_name: String) -> Result<String, String> {
 
 fn scan_workspace_folders() -> Result<AppData, String> {
     // ホームディレクトリの workspace フォルダをスキャン
-    let home_dir = std::env::var("HOME")
-        .map_err(|_| "HOME environment variable not found".to_string())?;
-    
+    let home_dir =
+        std::env::var("HOME").map_err(|_| "HOME environment variable not found".to_string())?;
+
     let workspace_path = PathBuf::from(&home_dir).join("workspace");
-    
+
     if !workspace_path.exists() {
         return Err("Workspace directory does not exist".to_string());
     }
-    
+
     println!("Scanning workspace directory: {:?}", workspace_path);
-    
+
     let mut projects = Vec::new();
-    
+
     // workspace ディレクトリ内のフォルダをスキャン
     let entries = fs::read_dir(&workspace_path)
         .map_err(|e| format!("Failed to read workspace directory: {}", e))?;
-    
+
     for entry in entries {
         let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
         let path = entry.path();
-        
+
         if path.is_dir() {
-            let name = path.file_name()
+            let name = path
+                .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("Unknown")
                 .to_string();
-            
+
             // .code-workspace ファイルがあるかチェック
             let has_workspace_file = fs::read_dir(&path)
                 .map(|entries| {
-                    entries.filter_map(|e| e.ok())
-                        .any(|e| {
-                            e.path()
-                                .extension()
-                                .and_then(|ext| ext.to_str())
-                                .map(|ext| ext == "code-workspace")
-                                .unwrap_or(false)
-                        })
+                    entries.filter_map(|e| e.ok()).any(|e| {
+                        e.path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext == "code-workspace")
+                            .unwrap_or(false)
+                    })
                 })
                 .unwrap_or(false);
-            
+
             // フォルダの更新日時を取得
             let modified_time = fs::metadata(&path)
                 .and_then(|metadata| metadata.modified())
-                .map(|time| time.duration_since(SystemTime::UNIX_EPOCH)
-                    .map(|dur| dur.as_secs())
-                    .unwrap_or(0))
+                .map(|time| {
+                    time.duration_since(SystemTime::UNIX_EPOCH)
+                        .map(|dur| dur.as_secs())
+                        .unwrap_or(0)
+                })
                 .unwrap_or(0);
-            
+
             projects.push(ProjectItem {
                 name,
                 path: path.to_string_lossy().to_string(),
@@ -183,12 +188,12 @@ fn scan_workspace_folders() -> Result<AppData, String> {
             });
         }
     }
-    
+
     // 更新日時でソート（新しい順）
     projects.sort_by(|a, b| b.modified_time.cmp(&a.modified_time));
-    
+
     println!("Found {} projects", projects.len());
-    
+
     Ok(AppData { projects })
 }
 
@@ -197,7 +202,10 @@ pub fn run() {
     // 起動時に workspace フォルダをスキャン
     let initial_data = match scan_workspace_folders() {
         Ok(data) => {
-            println!("Successfully scanned workspace: {} projects", data.projects.len());
+            println!(
+                "Successfully scanned workspace: {} projects",
+                data.projects.len()
+            );
             Some(data)
         }
         Err(e) => {
@@ -207,6 +215,7 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // アプリケーションステートを設定
