@@ -323,6 +323,13 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // 新しいインスタンスが起動した時に既存のメインウィンドウにフォーカスを当てる
+            if let Some(webview_window) = app.get_webview_window("main") {
+                let _ = webview_window.set_focus();
+                let _ = webview_window.show();
+            }
+        }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
