@@ -86,7 +86,7 @@
           selectedIndex = Math.max(0, selectedIndex - 1);
         }
         break;
-        
+
       case "r":
         if (event.ctrlKey) {
           // Control + R: GitHub Pull Requests を開く
@@ -243,7 +243,7 @@
         {#if filteredProjects.length > 0}
           {#each filteredProjects as project, index}
             <div
-              class="px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between"
+              class="px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between relative"
               class:bg-blue-600={selectedIndex === index}
               class:hover:bg-blue-700={selectedIndex === index}
               onclick={() => {
@@ -267,6 +267,7 @@
                   .code-workspace
                 </div>
               {/if}
+              <div class="absolute right-0 bottom-0 z-10">menu</div>
             </div>
           {/each}
         {:else}
