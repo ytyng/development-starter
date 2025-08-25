@@ -6,6 +6,7 @@
     name: string;
     path: string;
     has_workspace_file: boolean;
+    modified_time: number;
   }
 
   interface AppData {
@@ -243,7 +244,7 @@
         {#if filteredProjects.length > 0}
           {#each filteredProjects as project, index}
             <div
-              class="px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between relative"
+              class="project-row px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between relative"
               class:bg-blue-600={selectedIndex === index}
               class:hover:bg-blue-700={selectedIndex === index}
               onclick={() => {
@@ -267,7 +268,58 @@
                   .code-workspace
                 </div>
               {/if}
-              <div class="absolute right-0 bottom-0 z-10">menu</div>
+              <div
+                class="hover-menu absolute right-2 bottom-2 z-10 flex flex-row gap-3 text-xl"
+              >
+                <button
+                  data-annotate="button-vscode"
+                  title="Open in VSCode"
+                  aria-label="Open in VSCode"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    openVSCode(project, false);
+                  }}
+                  class="hover:text-blue-400 transition-colors"
+                >
+                  <i class="bi bi-file-code-fill"></i>
+                </button>
+                <button
+                  data-annotate="button-iterm"
+                  title="Open in iTerm"
+                  aria-label="Open in iTerm"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    openITerm(project, false);
+                  }}
+                  class="hover:text-green-400 transition-colors"
+                >
+                  <i class="bi bi-terminal-fill"></i>
+                </button>
+                <button
+                  data-annotate="button-github"
+                  title="Open GitHub page"
+                  aria-label="Open GitHub page"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    openGitHub(project);
+                  }}
+                  class="hover:text-purple-400 transition-colors"
+                >
+                  <i class="bi bi-github"></i>
+                </button>
+                <button
+                  data-annotate="button-github-prs"
+                  title="Open GitHub Pull Requests"
+                  aria-label="Open GitHub Pull Requests"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    openGitHubPRs(project);
+                  }}
+                  class="hover:text-orange-400 transition-colors"
+                >
+                  <i class="bi bi-git"></i>
+                </button>
+              </div>
             </div>
           {/each}
         {:else}
@@ -303,3 +355,16 @@
     </div>
   {/if}
 </main>
+
+<style>
+  .project-row {
+    .hover-menu {
+      display: none;
+    }
+    &:hover {
+      .hover-menu {
+        display: flex;
+      }
+    }
+  }
+</style>

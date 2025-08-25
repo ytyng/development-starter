@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::SystemTime;
 use tauri::{Manager, State};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -9,6 +10,7 @@ pub struct ProjectItem {
     pub name: String,
     pub path: String,
     pub has_workspace_file: bool,
+    pub modified_time: u64, // Unix timestamp (seconds since epoch)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -42,7 +44,7 @@ fn get_projects(state: State<AppState>) -> Result<AppData, String> {
 fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String, String> {
     println!("Opening VSCode for project: {}", project_path);
     
-    let workspace_file = if has_workspace_file {
+    if has_workspace_file {
         // .code-workspace ファイルを探す
         let entries = fs::read_dir(&project_path)
             .map_err(|e| format!("Failed to read project directory: {}", e))?;
@@ -63,7 +65,7 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
                 }
             }
         }
-    };
+    }
     
     // workspace file が見つからない場合やhas_workspace_fileがfalseの場合はフォルダを開く
     std::process::Command::new("code")
@@ -165,16 +167,25 @@ fn scan_workspace_folders() -> Result<AppData, String> {
                 })
                 .unwrap_or(false);
             
+            // フォルダの更新日時を取得
+            let modified_time = fs::metadata(&path)
+                .and_then(|metadata| metadata.modified())
+                .map(|time| time.duration_since(SystemTime::UNIX_EPOCH)
+                    .map(|dur| dur.as_secs())
+                    .unwrap_or(0))
+                .unwrap_or(0);
+            
             projects.push(ProjectItem {
                 name,
                 path: path.to_string_lossy().to_string(),
                 has_workspace_file,
+                modified_time,
             });
         }
     }
     
-    // プロジェクト名でソート
-    projects.sort_by(|a, b| a.name.cmp(&b.name));
+    // 更新日時でソート（新しい順）
+    projects.sort_by(|a, b| b.modified_time.cmp(&a.modified_time));
     
     println!("Found {} projects", projects.len());
     
