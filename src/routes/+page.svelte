@@ -1,33 +1,159 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
-  import Help from "./Help.svelte";
-  import TextCard from "./TextCard.svelte";
 
-  interface ClipboardItem {
-    label: string;
-    text: string;
+  interface ProjectItem {
+    name: string;
+    path: string;
+    has_workspace_file: boolean;
   }
 
   interface AppData {
-    items: ClipboardItem[];
-    mode: string;
-    is_default_data: boolean;
+    projects: ProjectItem[];
   }
 
   let appData = $state<AppData | null>(null);
   let loading = $state(true);
   let error = $state<string | null>(null);
-  let activeItemIndex = $state<number | null>(null);
+  let searchQuery = $state("");
+  let selectedIndex = $state(0);
+  let filteredProjects = $state<ProjectItem[]>([]);
+  
+  // 検索フィルタ機能
+  $effect(() => {
+    if (!appData) {
+      filteredProjects = [];
+      return;
+    }
+    
+    if (!searchQuery.trim()) {
+      filteredProjects = appData.projects;
+    } else {
+      const query = searchQuery.toLowerCase();
+      // 前方一致を優先し、次に部分一致
+      const exactMatches = appData.projects.filter(p => 
+        p.name.toLowerCase().startsWith(query)
+      );
+      const partialMatches = appData.projects.filter(p => 
+        p.name.toLowerCase().includes(query) && 
+        !p.name.toLowerCase().startsWith(query)
+      );
+      filteredProjects = [...exactMatches, ...partialMatches];
+    }
+    
+    // 選択インデックスを調整
+    if (selectedIndex >= filteredProjects.length) {
+      selectedIndex = Math.max(0, filteredProjects.length - 1);
+    }
+  });
 
-  function handleItemClick(index: number) {
-    activeItemIndex = index;
+  // キーボードイベントハンドラ
+  function handleKeydown(event: KeyboardEvent) {
+    if (!appData || filteredProjects.length === 0) return;
+    
+    const currentProject = filteredProjects[selectedIndex];
+    
+    switch (event.key) {
+      case 'ArrowUp':
+        event.preventDefault();
+        selectedIndex = Math.max(0, selectedIndex - 1);
+        break;
+        
+      case 'ArrowDown':
+        event.preventDefault();
+        selectedIndex = Math.min(filteredProjects.length - 1, selectedIndex + 1);
+        break;
+        
+      case 'Enter':
+        event.preventDefault();
+        if (event.shiftKey && event.altKey) {
+          // Option + Shift + Enter: 両方起動
+          openVSCode(currentProject);
+          openITerm(currentProject);
+        } else if (event.shiftKey) {
+          // Shift + Enter: iTerm起動
+          openITerm(currentProject);
+        } else if (event.altKey) {
+          // Option + Enter: 両方起動
+          openVSCode(currentProject);
+          openITerm(currentProject);
+        } else {
+          // Enter: VSCode起動
+          openVSCode(currentProject);
+        }
+        break;
+        
+      case 'g':
+        if (event.target instanceof HTMLInputElement) return; // 入力中は無視
+        event.preventDefault();
+        openGitHub(currentProject);
+        break;
+        
+      case 'p':
+        if (event.target instanceof HTMLInputElement) return; // 入力中は無視
+        event.preventDefault();
+        openGitHubPRs(currentProject);
+        break;
+        
+      case 'Escape':
+        event.preventDefault();
+        quitApp();
+        break;
+    }
   }
+  
+  // アプリケーション起動関数
+  async function openVSCode(project: ProjectItem) {
+    try {
+      await invoke("open_vscode", { 
+        projectPath: project.path, 
+        hasWorkspaceFile: project.has_workspace_file 
+      });
+    } catch (e) {
+      console.error("Failed to open VSCode:", e);
+    }
+  }
+  
+  async function openITerm(project: ProjectItem) {
+    try {
+      await invoke("open_iterm", { projectPath: project.path });
+    } catch (e) {
+      console.error("Failed to open iTerm:", e);
+    }
+  }
+  
+  async function openGitHub(project: ProjectItem) {
+    try {
+      await invoke("open_github", { projectName: project.name });
+    } catch (e) {
+      console.error("Failed to open GitHub:", e);
+    }
+  }
+  
+  async function openGitHubPRs(project: ProjectItem) {
+    try {
+      await invoke("open_github_prs", { projectName: project.name });
+    } catch (e) {
+      console.error("Failed to open GitHub PRs:", e);
+    }
+  }
+  
+  function quitApp() {
+    window.close();
+  }
+
+  let searchInputRef = $state<HTMLInputElement>();
 
   onMount(async () => {
     try {
-      appData = await invoke<AppData>("get_clipboard_data");
+      appData = await invoke<AppData>("get_projects");
       loading = false;
+      // データ読み込み完了後にフォーカス
+      setTimeout(() => {
+        if (searchInputRef) {
+          searchInputRef.focus();
+        }
+      }, 100);
     } catch (e) {
       error = String(e);
       loading = false;
@@ -35,32 +161,89 @@
   });
 </script>
 
-<main class="min-h-screen bg-gray-100 dark:bg-gray-900">
-  {#if loading}
-    <div class="text-gray-600 dark:text-gray-400">Loading...</div>
-  {:else if error}
-    <div class="text-red-600 dark:text-red-400">
-      Error: {error}
-    </div>
-  {:else if appData && appData.items.length > 0}
-    <div class="flex flex-col p-4 gap-4">
-      {#each appData.items as item, index}
-        <TextCard
-          {item}
-          isActive={activeItemIndex === index}
-          onCopy={() => handleItemClick(index)}
-        />
-      {/each}
-    </div>
+<svelte:window on:keydown={handleKeydown} />
 
-    {#if appData.is_default_data}
-      <div class="p-4">
-        <Help />
+<main class="min-h-screen bg-gray-900 text-white flex flex-col">
+  {#if loading}
+    <div class="flex items-center justify-center flex-1">
+      <div class="text-gray-400">Loading workspace projects...</div>
+    </div>
+  {:else if error}
+    <div class="flex items-center justify-center flex-1">
+      <div class="text-red-400 text-center">
+        <div class="text-lg font-medium">Error</div>
+        <div class="text-sm mt-2">{error}</div>
       </div>
-    {/if}
+    </div>
+  {:else if appData && appData.projects.length > 0}
+    <div class="flex flex-col h-full">
+      <!-- 検索ボックス（固定） -->
+      <div class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900">
+        <input
+          bind:this={searchInputRef}
+          bind:value={searchQuery}
+          placeholder="Search projects..."
+          class="w-full bg-gray-800 text-white px-4 py-2 rounded-lg border border-gray-600 focus:border-blue-500 focus:outline-none"
+        />
+      </div>
+      
+      <!-- プロジェクトリスト（スクロール可能） -->
+      <div class="flex-1 overflow-y-auto min-h-0">
+        {#if filteredProjects.length > 0}
+          {#each filteredProjects as project, index}
+            <div 
+              class="px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between"
+              class:bg-blue-600={selectedIndex === index}
+              class:hover:bg-blue-700={selectedIndex === index}
+              onclick={() => {
+                selectedIndex = index;
+                openVSCode(project);
+              }}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  openVSCode(project);
+                }
+              }}
+              role="button"
+              tabindex="0"
+            >
+              <div>
+                <div class="font-medium">{project.name}</div>
+                <div class="text-sm text-gray-400">{project.path}</div>
+              </div>
+              {#if project.has_workspace_file}
+                <div class="text-xs bg-green-600 px-2 py-1 rounded">
+                  .code-workspace
+                </div>
+              {/if}
+            </div>
+          {/each}
+        {:else}
+          <div class="flex items-center justify-center flex-1">
+            <div class="text-gray-400">No projects match your search</div>
+          </div>
+        {/if}
+      </div>
+      
+      <!-- ヘルプ（固定） -->
+      <div class="flex-shrink-0 p-4 bg-gray-800 border-t border-gray-700 text-sm text-gray-400">
+        <div class="flex gap-6">
+          <span>↑↓ Navigate</span>
+          <span>Enter VSCode</span>
+          <span>Shift+Enter iTerm</span>
+          <span>Option+Enter Both</span>
+          <span>g GitHub</span>
+          <span>p Pull Requests</span>
+          <span>Esc Quit</span>
+        </div>
+      </div>
+    </div>
   {:else}
-    <div class="text-center text-gray-600 dark:text-gray-400">
-      No data to display
+    <div class="flex items-center justify-center flex-1">
+      <div class="text-gray-400 text-center">
+        <div class="text-lg font-medium">No projects found</div>
+        <div class="text-sm mt-2">Make sure ~/workspace directory exists and contains projects</div>
+      </div>
     </div>
   {/if}
 </main>

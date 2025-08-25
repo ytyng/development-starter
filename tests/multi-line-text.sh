@@ -12,4 +12,4 @@ This is section2 Line1
 
 This is section2 Line2
 This is section2 Line3
-" | ./src-tauri/target/release/clipboard-palette --split-empty-line=2
+" | ./src-tauri/target/release/development-starter --split-empty-line=2

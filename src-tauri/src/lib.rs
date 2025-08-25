@@ -1,48 +1,34 @@
 use serde::{Deserialize, Serialize};
-use std::io::{self, Read};
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, State};
-use clap::Parser;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ClipboardItem {
-    pub label: String,
-    pub text: String,
+pub struct ProjectItem {
+    pub name: String,
+    pub path: String,
+    pub has_workspace_file: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AppData {
-    pub items: Vec<ClipboardItem>,
-    pub mode: String,
-    pub is_default_data: bool,
+    pub projects: Vec<ProjectItem>,
 }
 
 pub struct AppState {
     pub data: Mutex<Option<AppData>>,
 }
 
-#[derive(Parser)]
-#[command(name = "clipboard-palette")]
-#[command(about = "A clipboard palette application")]
-struct Args {
-    #[arg(short = 'm', long = "multiline", help = "Multiline mode")]
-    multiline: bool,
-
-    #[arg(short = 'j', long = "json", help = "JSON mode")]
-    json: bool,
-
-    #[arg(short = 's', long = "split-empty-line", help = "Split by empty lines (default: 1 line)", value_name = "COUNT")]
-    split_empty_line: Option<Option<usize>>,
-}
 
 #[tauri::command]
-fn get_clipboard_data(state: State<AppState>) -> Result<AppData, String> {
-    println!("get_clipboard_data called");
+fn get_projects(state: State<AppState>) -> Result<AppData, String> {
+    println!("get_projects called");
     let data = state.data.lock().unwrap();
 
     match &*data {
         Some(app_data) => {
-            println!("Returning app_data with {} items", app_data.items.len());
+            println!("Returning app_data with {} projects", app_data.projects.len());
             Ok(app_data.clone())
         }
         None => {
@@ -52,110 +38,166 @@ fn get_clipboard_data(state: State<AppState>) -> Result<AppData, String> {
     }
 }
 
-fn read_stdin_data() -> Result<AppData, String> {
-    // 標準入力からデータを読み取る
-    let mut buffer = String::new();
-    io::stdin()
-        .read_to_string(&mut buffer)
-        .map_err(|e| format!("Failed to read from stdin: {}", e))?;
+#[tauri::command]
+fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String, String> {
+    println!("Opening VSCode for project: {}", project_path);
+    
+    let workspace_file = if has_workspace_file {
+        // .code-workspace ファイルを探す
+        let entries = fs::read_dir(&project_path)
+            .map_err(|e| format!("Failed to read project directory: {}", e))?;
+        
+        for entry in entries {
+            if let Ok(entry) = entry {
+                let path = entry.path();
+                if path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext == "code-workspace")
+                    .unwrap_or(false)
+                {
+                    return std::process::Command::new("code")
+                        .arg(path.to_string_lossy().as_ref())
+                        .spawn()
+                        .map(|_| "VSCode opened with workspace file".to_string())
+                        .map_err(|e| format!("Failed to launch VSCode: {}", e));
+                }
+            }
+        }
+    };
+    
+    // workspace file が見つからない場合やhas_workspace_fileがfalseの場合はフォルダを開く
+    std::process::Command::new("code")
+        .arg(&project_path)
+        .spawn()
+        .map(|_| "VSCode opened with folder".to_string())
+        .map_err(|e| format!("Failed to launch VSCode: {}", e))
+}
 
-    // 読み取ったデータをログ出力
-    println!("Input data received: {}", buffer);
+#[tauri::command]
+fn open_iterm(project_path: String) -> Result<String, String> {
+    println!("Opening iTerm for project: {}", project_path);
+    
+    // iTerm を開いて指定フォルダでターミナルを起動
+    let script = format!(
+        r#"tell application "iTerm"
+    create window with default profile
+    tell current session of current window
+        write text "cd '{}'"
+    end tell
+end tell"#,
+        project_path
+    );
+    
+    std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(&script)
+        .spawn()
+        .map(|_| "iTerm opened".to_string())
+        .map_err(|e| format!("Failed to launch iTerm: {}", e))
+}
 
-    // 空の入力をチェックして、デフォルトデータを使用
-    let is_empty_input = buffer.trim().is_empty();
-    if is_empty_input {
-        println!("Empty input detected, using default data");
-        buffer = r#"[
-    {"label": "ラベル1", "text": "テキスト1"},
-    {"label": "ラベル2", "text": "テキスト2"}
-]"#.to_string();
-        println!("Input data received: {}", buffer);
+#[tauri::command]
+fn open_github(project_name: String) -> Result<String, String> {
+    println!("Opening GitHub for project: {}", project_name);
+    
+    let github_url = format!("https://github.com/ytyng/{}", project_name);
+    
+    std::process::Command::new("open")
+        .arg(&github_url)
+        .spawn()
+        .map(|_| format!("Opened GitHub page: {}", github_url))
+        .map_err(|e| format!("Failed to open GitHub: {}", e))
+}
+
+#[tauri::command]
+fn open_github_prs(project_name: String) -> Result<String, String> {
+    println!("Opening GitHub PRs for project: {}", project_name);
+    
+    let github_url = format!("https://github.com/ytyng/{}/pulls", project_name);
+    
+    std::process::Command::new("open")
+        .arg(&github_url)
+        .spawn()
+        .map(|_| format!("Opened GitHub PRs: {}", github_url))
+        .map_err(|e| format!("Failed to open GitHub PRs: {}", e))
+}
+
+fn scan_workspace_folders() -> Result<AppData, String> {
+    // ホームディレクトリの workspace フォルダをスキャン
+    let home_dir = std::env::var("HOME")
+        .map_err(|_| "HOME environment variable not found".to_string())?;
+    
+    let workspace_path = PathBuf::from(&home_dir).join("workspace");
+    
+    if !workspace_path.exists() {
+        return Err("Workspace directory does not exist".to_string());
     }
-
-    // CLI 引数を解析
-    let args = Args::parse();
-    let is_default_data = buffer.trim().starts_with('[');
-
-    // モードと設定を決定
-    let (mode, split_empty_line_count) = if args.multiline {
-        ("multiline", 1)
-    } else if let Some(count_opt) = args.split_empty_line {
-        let count = count_opt.unwrap_or(1); // --split-empty-line または --split-empty-line=N
-        ("split-empty-line", count)
-    } else if args.json || is_default_data {
-        ("json", 1)
-    } else {
-        ("normal", 1)
-    };
-
-    let items = match mode {
-        "multiline" => {
-            buffer
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| ClipboardItem {
-                    label: line.to_string(),
-                    text: line.to_string(),
+    
+    println!("Scanning workspace directory: {:?}", workspace_path);
+    
+    let mut projects = Vec::new();
+    
+    // workspace ディレクトリ内のフォルダをスキャン
+    let entries = fs::read_dir(&workspace_path)
+        .map_err(|e| format!("Failed to read workspace directory: {}", e))?;
+    
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
+        let path = entry.path();
+        
+        if path.is_dir() {
+            let name = path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Unknown")
+                .to_string();
+            
+            // .code-workspace ファイルがあるかチェック
+            let has_workspace_file = fs::read_dir(&path)
+                .map(|entries| {
+                    entries.filter_map(|e| e.ok())
+                        .any(|e| {
+                            e.path()
+                                .extension()
+                                .and_then(|ext| ext.to_str())
+                                .map(|ext| ext == "code-workspace")
+                                .unwrap_or(false)
+                        })
                 })
-                .collect()
+                .unwrap_or(false);
+            
+            projects.push(ProjectItem {
+                name,
+                path: path.to_string_lossy().to_string(),
+                has_workspace_file,
+            });
         }
-        "split-empty-line" => {
-            // 指定された数の空行で分割
-            let delimiter = "\n".repeat(split_empty_line_count + 1);
-            buffer
-                .split(&delimiter)
-                .filter(|section| !section.trim().is_empty())
-                .map(|section| {
-                    ClipboardItem {
-                        label: section.to_string(),
-                        text: section.to_string(),
-                    }
-                })
-                .collect()
-        }
-        "json" => {
-            serde_json::from_str::<Vec<ClipboardItem>>(&buffer)
-                .map_err(|e| format!("Failed to parse JSON: {}", e))?
-        }
-        _ => {
-            // normal mode
-            vec![ClipboardItem {
-                label: buffer.trim().to_string(),
-                text: buffer.trim().to_string(),
-            }]
-        }
-    };
-
-    println!("Processing mode: {}", mode);
-    println!("Created {} clipboard items", items.len());
-
-    Ok(AppData {
-        items,
-        mode: mode.to_string(),
-        is_default_data: is_empty_input,
-    })
+    }
+    
+    // プロジェクト名でソート
+    projects.sort_by(|a, b| a.name.cmp(&b.name));
+    
+    println!("Found {} projects", projects.len());
+    
+    Ok(AppData { projects })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 起動時に標準入力を読み取る
-    let initial_data = match read_stdin_data() {
+    // 起動時に workspace フォルダをスキャン
+    let initial_data = match scan_workspace_folders() {
         Ok(data) => {
-            println!("Successfully read stdin data: {} items", data.items.len());
+            println!("Successfully scanned workspace: {} projects", data.projects.len());
             Some(data)
         }
         Err(e) => {
-            eprintln!("Error reading stdin data: {}", e);
+            eprintln!("Error scanning workspace: {}", e);
             None
         }
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            #[cfg(desktop)]
-            app.handle().plugin(tauri_plugin_cli::init())?;
-
             // アプリケーションステートを設定
             app.manage(AppState {
                 data: Mutex::new(initial_data),
@@ -163,7 +205,13 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_clipboard_data])
+        .invoke_handler(tauri::generate_handler![
+            get_projects,
+            open_vscode,
+            open_iterm,
+            open_github,
+            open_github_prs
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

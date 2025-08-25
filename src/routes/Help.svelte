@@ -15,7 +15,7 @@
         >
         <code
           class="block ml-4 mt-1 font-mono text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded"
-          >echo 'コピーしたいテキスト' | clipboard-palette</code
+          >development-starter</code
         >
       </div>
 
@@ -26,8 +26,7 @@
         >
         <code
           class="block ml-4 mt-1 font-mono text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded"
-          >echo -e 'テキスト1\nテキスト2\nテキスト3' | clipboard-palette
-          --multiline</code
+          >development-starter</code
         >
       </div>
 
@@ -38,7 +37,7 @@
         >
         <code
           class="block ml-4 mt-1 font-mono text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded"
-          >cat file.txt | clipboard-palette --split-empty-line</code
+          >development-starter</code
         >
       </div>
 
@@ -50,8 +49,7 @@
         <code
           class="block ml-4 mt-1 font-mono text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded"
         >
-          echo '[{"{"}label": "ラベル", "text": "テキスト"{"}"}]' |
-          clipboard-palette --json
+          development-starter
         </code>
       </div>
     </div>

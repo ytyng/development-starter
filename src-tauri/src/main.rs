@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    clipboard_palette_lib::run()
+    development_starter_lib::run()
 }

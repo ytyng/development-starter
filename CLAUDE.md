@@ -1,9 +1,9 @@
 
-# clipboard-palette プロジェクト詳細
+# development-starter プロジェクト詳細
 
 ## 概要
 
-標準入力からテキストを受け取り、クリップボードにコピーするためのボタンを表示する Tauri アプリケーション。
+${HOME}/workspace 内のプロジェクトを素早く開くためのランチャー Tauri アプリケーション。
 
 ## フレームワーク・技術スタック
 
@@ -16,7 +16,7 @@
 ## プロジェクト構成
 
 ```
-clipboard-palette/
+development-starter/
 ├── src/                    # Svelte フロントエンド
 │   ├── routes/
 │   │   ├── +page.svelte   # メインページ

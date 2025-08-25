@@ -116,7 +116,7 @@
     {
       "label": "test stdin normal",
       "type": "shell",
-      "command": "echo 'Hello, World!' | ./src-tauri/target/debug/clipboard-palette",
+      "command": "echo 'Hello, World!' | ./src-tauri/target/debug/development-starter",
       "group": "test",
       "presentation": {
         "echo": true,
@@ -132,7 +132,7 @@
     {
       "label": "test stdin multiline",
       "type": "shell",
-      "command": "echo -e 'Hello, World!\\nこんにちは、世界！\\n最後の行' | ./src-tauri/target/debug/clipboard-palette --multiline",
+      "command": "echo -e 'Hello, World!\\nこんにちは、世界！\\n最後の行' | ./src-tauri/target/debug/development-starter --multiline",
       "group": "test",
       "presentation": {
         "echo": true,
@@ -148,7 +148,7 @@
     {
       "label": "test stdin json",
       "type": "shell",
-      "command": "echo '[{\"label\": \"Copy text\", \"text\": \"Hello, World!\"}, {\"label\": \"日本語\", \"text\": \"こんにちは、世界！\"}]' | ./src-tauri/target/debug/clipboard-palette --json",
+      "command": "echo '[{\"label\": \"Copy text\", \"text\": \"Hello, World!\"}, {\"label\": \"日本語\", \"text\": \"こんにちは、世界！\"}]' | ./src-tauri/target/debug/development-starter --json",
       "group": "test",
       "presentation": {
         "echo": true,

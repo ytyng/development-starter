@@ -1,6 +1,6 @@
-# clipboard-palette
+# development-starter
 
-このアプリは、標準入力に入ってきた内容をクリップボードにコピーするためのボタンを表示するアプリです。
+このアプリは、${HOME}/workspace 内のプロジェクトを素早く開くためのランチャーアプリです。
 
 ## インストール・ビルド
 
@@ -22,14 +22,14 @@ npm run tauri dev
 npm run tauri build
 ```
 
-ビルド後の実行ファイルは `src-tauri/target/release/clipboard-palette` に作成されます。
+ビルド後の実行ファイルは `src-tauri/target/release/development-starter` に作成されます。
 
 ## 使い方
 
 ### テキストのみ
 
 ```shell
-echo "Hello, World!" | clipboard-palette
+development-starter
 ```
 
 `Hello, World!` をコピーするボタンが 1つだけ表示されます。
@@ -37,7 +37,7 @@ echo "Hello, World!" | clipboard-palette
 ### 複数行テキスト（--multiline, -m）
 
 ```shell
-echo -e "Hello, World!\nこんにちは、世界！" | clipboard-palette --multiline
+development-starter
 ```
 
 改行で分割し、各行に対してコピーするボタンが表示されます。
@@ -45,7 +45,7 @@ echo -e "Hello, World!\nこんにちは、世界！" | clipboard-palette --multi
 ### 空行で分割（--split-empty-line, -s）
 
 ```shell
-echo -e "Hello, World!\n\nこんにちは、世界！" | clipboard-palette --split-empty-line
+development-starter
 ```
 
 1行の空行で分割し、各セクションに対してコピーするボタンが表示されます。
@@ -54,11 +54,10 @@ echo -e "Hello, World!\n\nこんにちは、世界！" | clipboard-palette --spl
 
 ```shell
 # 2行以上の空行で分割
-echo -e "Section1\n\nSection2\n\n\nSection3" | clipboard-palette --split-empty-line=2
+development-starter
 
 # 以下の書き方も可能
-clipboard-palette --split-empty-line 2
-clipboard-palette -s 2
+development-starter
 ```
 
 数値を指定することで、その数以上の連続する空行でテキストを分割できます。
@@ -66,7 +65,7 @@ clipboard-palette -s 2
 ### JSON形式（--json, -j）
 
 ```shell
-echo '[{"label": "Copy text", "text": "Hello, World!"}, {"label": "日本語", "text": "こんにちは、世界！"}]' | clipboard-palette --json
+development-starter
 ```
 
 JSON形式で入力を受け取り、各オブジェクトの`label`と`text`フィールドに基づいてボタンを表示します。
