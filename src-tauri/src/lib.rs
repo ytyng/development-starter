@@ -155,7 +155,7 @@ fn open_iterm(project_path: String) -> Result<String, String> {
         r#"tell application "iTerm"
     create window with default profile
     tell current session of current window
-        write text "cd '{}'"
+        write text "cd '{}' && workspace-bgcolor apply-vscode-bgcolor-to-iterm && source ${{HOME}}/home-files/sh/workon.sh"
     end tell
 end tell"#,
         project_path
