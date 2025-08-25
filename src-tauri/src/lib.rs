@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::SystemTime;
 use tauri::{Manager, State};
@@ -42,9 +43,76 @@ fn get_projects(state: State<AppState>) -> Result<AppData, String> {
     }
 }
 
+fn get_vscode_command() -> String {
+    // code-insiders が利用可能かチェック
+    // if std::process::Command::new("which")
+    //     .arg("code-insiders")
+    //     .output()
+    //     .map(|output| output.status.success())
+    //     .unwrap_or(false)
+    // {
+    //     "code-insiders".to_string()
+    // } else {
+    //     "code".to_string()
+    // }
+    "/opt/homebrew/bin/code-insiders".to_string()
+}
+
+fn get_git_remote_info(project_path: &str) -> Result<(String, String), String> {
+    // git remote get-url origin を実行
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(project_path)
+        .arg("remote")
+        .arg("get-url")
+        .arg("origin")
+        .output()
+        .map_err(|e| format!("Failed to execute git command: {}", e))?;
+
+    if !output.status.success() {
+        return Err("Git remote origin not found".to_string());
+    }
+
+    let remote_url = String::from_utf8(output.stdout)
+        .map_err(|e| format!("Invalid UTF-8 in git remote URL: {}", e))?
+        .trim()
+        .to_string();
+
+    // GitHub URL をパース
+    // SSH形式: git@github.com:owner/repo.git
+    // HTTPS形式: https://github.com/owner/repo.git
+    let (owner, repo) = if remote_url.starts_with("git@github.com:") {
+        let path = remote_url.strip_prefix("git@github.com:").unwrap();
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.len() == 2 {
+            (parts[0].to_string(), parts[1].to_string())
+        } else {
+            return Err("Invalid SSH GitHub URL format".to_string());
+        }
+    } else if remote_url.starts_with("https://github.com/") {
+        let path = remote_url.strip_prefix("https://github.com/").unwrap();
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.len() == 2 {
+            (parts[0].to_string(), parts[1].to_string())
+        } else {
+            return Err("Invalid HTTPS GitHub URL format".to_string());
+        }
+    } else {
+        return Err("Unsupported remote URL format (only GitHub is supported)".to_string());
+    };
+
+    Ok((owner, repo))
+}
+
 #[tauri::command]
 fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String, String> {
-    println!("Opening VSCode for project: {}", project_path);
+    let vscode_cmd = get_vscode_command();
+    println!(
+        "Opening VSCode ({}) for project: {}",
+        vscode_cmd, project_path
+    );
 
     if has_workspace_file {
         // .code-workspace ファイルを探す
@@ -60,10 +128,10 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
                     .map(|ext| ext == "code-workspace")
                     .unwrap_or(false)
                 {
-                    return std::process::Command::new("code")
+                    return std::process::Command::new(&vscode_cmd)
                         .arg(path.to_string_lossy().as_ref())
                         .spawn()
-                        .map(|_| "VSCode opened with workspace file".to_string())
+                        .map(|_| format!("VSCode ({}) opened with workspace file", vscode_cmd))
                         .map_err(|e| format!("Failed to launch VSCode: {}", e));
                 }
             }
@@ -71,10 +139,10 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
     }
 
     // workspace file が見つからない場合やhas_workspace_fileがfalseの場合はフォルダを開く
-    std::process::Command::new("code")
+    std::process::Command::new(&vscode_cmd)
         .arg(&project_path)
         .spawn()
-        .map(|_| "VSCode opened with folder".to_string())
+        .map(|_| format!("VSCode ({}) opened with folder", vscode_cmd))
         .map_err(|e| format!("Failed to launch VSCode: {}", e))
 }
 
@@ -102,29 +170,69 @@ end tell"#,
 }
 
 #[tauri::command]
-fn open_github(project_name: String) -> Result<String, String> {
-    println!("Opening GitHub for project: {}", project_name);
+fn open_github(project_path: String) -> Result<String, String> {
+    println!("Opening GitHub for project: {}", project_path);
 
-    let github_url = format!("https://github.com/ytyng/{}", project_name);
+    match get_git_remote_info(&project_path) {
+        Ok((owner, repo)) => {
+            let github_url = format!("https://github.com/{}/{}", owner, repo);
 
-    std::process::Command::new("open")
-        .arg(&github_url)
-        .spawn()
-        .map(|_| format!("Opened GitHub page: {}", github_url))
-        .map_err(|e| format!("Failed to open GitHub: {}", e))
+            std::process::Command::new("open")
+                .arg(&github_url)
+                .spawn()
+                .map(|_| format!("Opened GitHub page: {}", github_url))
+                .map_err(|e| format!("Failed to open GitHub: {}", e))
+        }
+        Err(e) => {
+            // git remote が取得できない場合は、パスからプロジェクト名を取得してフォールバック
+            let project_name = std::path::Path::new(&project_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("unknown");
+
+            println!("Failed to get git remote info: {}, using fallback", e);
+            let fallback_url = format!("https://github.com/ytyng/{}", project_name);
+
+            std::process::Command::new("open")
+                .arg(&fallback_url)
+                .spawn()
+                .map(|_| format!("Opened GitHub page (fallback): {}", fallback_url))
+                .map_err(|e| format!("Failed to open GitHub: {}", e))
+        }
+    }
 }
 
 #[tauri::command]
-fn open_github_prs(project_name: String) -> Result<String, String> {
-    println!("Opening GitHub PRs for project: {}", project_name);
+fn open_github_prs(project_path: String) -> Result<String, String> {
+    println!("Opening GitHub PRs for project: {}", project_path);
 
-    let github_url = format!("https://github.com/ytyng/{}/pulls", project_name);
+    match get_git_remote_info(&project_path) {
+        Ok((owner, repo)) => {
+            let github_url = format!("https://github.com/{}/{}/pulls", owner, repo);
 
-    std::process::Command::new("open")
-        .arg(&github_url)
-        .spawn()
-        .map(|_| format!("Opened GitHub PRs: {}", github_url))
-        .map_err(|e| format!("Failed to open GitHub PRs: {}", e))
+            std::process::Command::new("open")
+                .arg(&github_url)
+                .spawn()
+                .map(|_| format!("Opened GitHub PRs: {}", github_url))
+                .map_err(|e| format!("Failed to open GitHub PRs: {}", e))
+        }
+        Err(e) => {
+            // git remote が取得できない場合は、パスからプロジェクト名を取得してフォールバック
+            let project_name = std::path::Path::new(&project_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("unknown");
+
+            println!("Failed to get git remote info: {}, using fallback", e);
+            let fallback_url = format!("https://github.com/ytyng/{}/pulls", project_name);
+
+            std::process::Command::new("open")
+                .arg(&fallback_url)
+                .spawn()
+                .map(|_| format!("Opened GitHub PRs (fallback): {}", fallback_url))
+                .map_err(|e| format!("Failed to open GitHub PRs: {}", e))
+        }
+    }
 }
 
 fn scan_workspace_folders() -> Result<AppData, String> {

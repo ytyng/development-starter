@@ -175,7 +175,7 @@
 
   async function openGitHub(project: ProjectItem) {
     try {
-      await invoke("open_github", { projectName: project.name });
+      await invoke("open_github", { projectPath: project.path });
     } catch (e) {
       console.error("Failed to open GitHub:", e);
     }
@@ -183,7 +183,7 @@
 
   async function openGitHubPRs(project: ProjectItem) {
     try {
-      await invoke("open_github_prs", { projectName: project.name });
+      await invoke("open_github_prs", { projectPath: project.path });
     } catch (e) {
       console.error("Failed to open GitHub PRs:", e);
     }
