@@ -84,9 +84,13 @@
           // Control + P: ↑キーの動き
           event.preventDefault();
           selectedIndex = Math.max(0, selectedIndex - 1);
-        } else if (event.target === searchInputRef) {
-          return; // 検索フォーカス中は無視
-        } else {
+        }
+        break;
+        
+      case "r":
+        if (event.ctrlKey) {
+          // Control + R: GitHub Pull Requests を開く
+          if (event.target === searchInputRef) return; // 検索フォーカス中は無視
           event.preventDefault();
           openGitHubPRs(currentProject);
         }
@@ -110,9 +114,12 @@
         break;
 
       case "g":
-        if (event.target === searchInputRef) return; // 検索フォーカス中は無視
-        event.preventDefault();
-        openGitHub(currentProject);
+        if (event.ctrlKey) {
+          // Control + G: GitHub ページを開く
+          if (event.target === searchInputRef) return; // 検索フォーカス中は無視
+          event.preventDefault();
+          openGitHub(currentProject);
+        }
         break;
 
       case "Escape":
@@ -206,7 +213,7 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <main
-  class="h-screen bg-gray-900 text-white flex flex-col border-3 border-red-500"
+  class="h-screen w-full overflow-hidden bg-gray-900 text-white flex flex-col"
 >
   {#if loading}
     <div class="flex items-center justify-center flex-1">
@@ -278,8 +285,8 @@
           <span>Enter VSCode</span>
           <span>Shift+Enter iTerm</span>
           <span>Option+Enter Both</span>
-          <span>g GitHub</span>
-          <span>p Pull Requests</span>
+          <span>Ctrl+G GitHub</span>
+          <span>Ctrl+R Pull Requests</span>
           <span>Esc Quit</span>
         </div>
       </div>
