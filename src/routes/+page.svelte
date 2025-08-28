@@ -245,7 +245,9 @@
       </div>
 
       <!-- プロジェクトリスト（スクロール可能） -->
-      <div class="flex-1 overflow-y-auto overflow-x-hidden min-h-0">
+      <div
+        class="flex-1 overflow-y-auto overflow-x-hidden min-h-0 scrollbar-custom"
+      >
         {#if filteredProjects.length > 0}
           {#each filteredProjects as project, index}
             <div
@@ -266,7 +268,7 @@
             >
               <div>
                 <div class="font-medium truncate">{project.name}</div>
-                <div class="text-sm text-gray-400 truncate">{project.path}</div>
+                <div class="text-xs text-gray-400 truncate">{project.path}</div>
               </div>
               {#if project.has_workspace_file}
                 <div class="absolute top-3 right-3">
@@ -380,5 +382,20 @@
   }
   .tip {
     @apply bg-gray-700 px-1 py-0.5 rounded inline-block mr-1 mb-1;
+  }
+
+  /* スクロールバーのスタイル */
+  :global(.scrollbar-custom::-webkit-scrollbar) {
+    width: 6px;
+  }
+  :global(.scrollbar-custom::-webkit-scrollbar-track) {
+    background: #1f2937;
+  }
+  :global(.scrollbar-custom::-webkit-scrollbar-thumb) {
+    background: #4b5563;
+    border-radius: 3px;
+  }
+  :global(.scrollbar-custom::-webkit-scrollbar-thumb:hover) {
+    background: #6b7280;
   }
 </style>
