@@ -245,7 +245,7 @@
       </div>
 
       <!-- プロジェクトリスト（スクロール可能） -->
-      <div class="flex-1 overflow-y-auto min-h-0">
+      <div class="flex-1 overflow-y-auto overflow-x-hidden min-h-0">
         {#if filteredProjects.length > 0}
           {#each filteredProjects as project, index}
             <div
@@ -265,8 +265,8 @@
               tabindex="0"
             >
               <div>
-                <div class="font-medium">{project.name}</div>
-                <div class="text-sm text-gray-400">{project.path}</div>
+                <div class="font-medium truncate">{project.name}</div>
+                <div class="text-sm text-gray-400 truncate">{project.path}</div>
               </div>
               {#if project.has_workspace_file}
                 <div class="absolute top-3 right-3">
