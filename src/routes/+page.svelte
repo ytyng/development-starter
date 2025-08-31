@@ -21,6 +21,12 @@
   let selectedIndex = $state(0);
   let filteredProjects = $state<ProjectItem[]>([]);
 
+  // 記号を除去して正規化する関数
+  function normalizeString(str: string): string {
+    // ハイフン、アンダースコア、スペース、ドットなどの記号を削除
+    return str.toLowerCase().replace(/[-_\s.]/g, "");
+  }
+
   // 検索フィルタ機能
   $effect(() => {
     if (!appData) {
@@ -31,15 +37,15 @@
     if (!searchQuery.trim()) {
       filteredProjects = appData.projects;
     } else {
-      const query = searchQuery.toLowerCase();
+      const normalizedQuery = normalizeString(searchQuery);
       // 前方一致を優先し、次に部分一致
       const exactMatches = appData.projects.filter((p) =>
-        p.name.toLowerCase().startsWith(query),
+        normalizeString(p.name).startsWith(normalizedQuery),
       );
       const partialMatches = appData.projects.filter(
         (p) =>
-          p.name.toLowerCase().includes(query) &&
-          !p.name.toLowerCase().startsWith(query),
+          normalizeString(p.name).includes(normalizedQuery) &&
+          !normalizeString(p.name).startsWith(normalizedQuery),
       );
       filteredProjects = [...exactMatches, ...partialMatches];
     }
