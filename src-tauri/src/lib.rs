@@ -362,6 +362,23 @@ pub fn run() {
             open_github,
             open_github_prs
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            match event {
+                tauri::RunEvent::WindowEvent { label: _, event: _, .. } => {
+                    // ウィンドウイベント処理
+                }
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { has_visible_windows: _, .. } => {
+                    // macOS の dock アイコンクリック時の処理
+                    if let Some(webview_window) = app_handle.get_webview_window("main") {
+                        let _ = webview_window.unminimize();
+                        let _ = webview_window.show();
+                        let _ = webview_window.set_focus();
+                    }
+                }
+                _ => {}
+            }
+        });
 }
