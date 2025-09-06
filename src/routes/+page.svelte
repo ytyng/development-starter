@@ -1,6 +1,8 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { exit } from "@tauri-apps/plugin-process";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { hide } from "@tauri-apps/api/app";
   import { onMount } from "svelte";
 
   interface ProjectItem {
@@ -58,6 +60,14 @@
 
   // キーボードイベントハンドラ
   async function handleKeydown(event: KeyboardEvent) {
+    // ESC キーは常に処理
+    if (event.key === "Escape") {
+      event.preventDefault();
+      await hideApp();
+      return;
+    }
+
+    // その他のキーはプロジェクトが読み込まれている場合のみ処理
     if (!appData || filteredProjects.length === 0) return;
 
     const currentProject = filteredProjects[selectedIndex];
@@ -130,50 +140,48 @@
         }
         break;
 
-      case "Escape":
-        event.preventDefault();
-        await quitApp();
-        break;
     }
   }
 
   // アプリケーション起動関数
-  async function openVSCode(project: ProjectItem, shouldQuit: boolean = true) {
+  async function openVSCode(project: ProjectItem, shouldHide: boolean = true) {
     try {
+      console.log("openVSCode called, shouldHide:", shouldHide); // デバッグ用
       await invoke("open_vscode", {
         projectPath: project.path,
         hasWorkspaceFile: project.has_workspace_file,
       });
-      // プロジェクトを開いた後、指定された場合はアプリを終了
-      if (shouldQuit) {
-        await quitApp();
+      // プロジェクトを開いた後、指定された場合はアプリを非表示
+      if (shouldHide) {
+        console.log("Calling hideApp from openVSCode"); // デバッグ用
+        await hideApp();
       }
     } catch (e) {
       console.error("Failed to open VSCode:", e);
     }
   }
 
-  async function openITerm(project: ProjectItem, shouldQuit: boolean = true) {
+  async function openITerm(project: ProjectItem, shouldHide: boolean = true) {
     try {
       await invoke("open_iterm", { projectPath: project.path });
-      // プロジェクトを開いた後、指定された場合はアプリを終了
-      if (shouldQuit) {
-        await quitApp();
+      // プロジェクトを開いた後、指定された場合はアプリを非表示
+      if (shouldHide) {
+        await hideApp();
       }
     } catch (e) {
       console.error("Failed to open iTerm:", e);
     }
   }
 
-  // 両方のアプリを起動してから終了する関数
+  // 両方のアプリを起動してから非表示にする関数
   async function openBothApps(project: ProjectItem) {
     try {
-      // 両方を並列起動してから終了
+      // 両方を並列起動してから非表示
       await Promise.all([
         openVSCode(project, false),
         openITerm(project, false),
       ]);
-      await quitApp();
+      await hideApp();
     } catch (e) {
       console.error("Failed to open applications:", e);
     }
@@ -200,6 +208,21 @@
       await exit(0);
     } catch (error) {
       console.error("Failed to exit app:", error);
+    }
+  }
+
+  async function hideApp() {
+    try {
+      console.log("hideApp called"); // デバッグ用
+      // まず window.hide() を試す
+      await getCurrentWindow().hide();
+      console.log("Window hide completed"); // デバッグ用
+      
+      // macOS では app.hide() も試す
+      await hide();
+      console.log("App hide completed"); // デバッグ用
+    } catch (error) {
+      console.error("Failed to hide app:", error);
     }
   }
 

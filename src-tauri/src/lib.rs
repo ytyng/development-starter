@@ -326,8 +326,9 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // 新しいインスタンスが起動した時に既存のメインウィンドウにフォーカスを当てる
             if let Some(webview_window) = app.get_webview_window("main") {
-                let _ = webview_window.set_focus();
+                let _ = webview_window.unminimize();
                 let _ = webview_window.show();
+                let _ = webview_window.set_focus();
             }
         }))
         .plugin(tauri_plugin_process::init())
@@ -337,6 +338,20 @@ pub fn run() {
             app.manage(AppState {
                 data: Mutex::new(initial_data),
             });
+
+            // メインウインドウのクローズイベントをハンドル
+            let app_handle = app.handle().clone();
+            if let Some(window) = app.get_webview_window("main") {
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        // クローズをキャンセル
+                        api.prevent_close();
+                        
+                        // アプリケーションを隠す
+                        let _ = app_handle.hide();
+                    }
+                });
+            }
 
             Ok(())
         })
