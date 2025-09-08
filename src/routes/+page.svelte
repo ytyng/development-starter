@@ -58,11 +58,18 @@
     }
   });
 
+  // 検索欄をクリアする関数
+  function clearSearch() {
+    searchQuery = "";
+    selectedIndex = 0;
+  }
+
   // キーボードイベントハンドラ
   async function handleKeydown(event: KeyboardEvent) {
     // ESC キーは常に処理
     if (event.key === "Escape") {
       event.preventDefault();
+      clearSearch();
       await hideApp();
       return;
     }
@@ -116,6 +123,7 @@
 
       case "Enter":
         event.preventDefault();
+        clearSearch();
         if (event.shiftKey && event.altKey) {
           // Option + Shift + Enter: 両方起動
           openBothApps(currentProject);
@@ -285,10 +293,12 @@
               class:hover:bg-blue-700={selectedIndex === index}
               onclick={() => {
                 selectedIndex = index;
+                clearSearch();
                 openVSCode(project);
               }}
               onkeydown={(e) => {
                 if (e.key === "Enter") {
+                  clearSearch();
                   openVSCode(project);
                 }
               }}
