@@ -147,7 +147,6 @@
           openGitHub(currentProject);
         }
         break;
-
     }
   }
 
@@ -211,6 +210,16 @@
     }
   }
 
+  async function copyProjectPath(project: ProjectItem) {
+    try {
+      await navigator.clipboard.writeText(project.path);
+      console.log("Project path copied to clipboard:", project.path);
+      await hideApp();
+    } catch (e) {
+      console.error("Failed to copy project path:", e);
+    }
+  }
+
   async function quitApp() {
     try {
       await exit(0);
@@ -225,7 +234,7 @@
       // まず window.hide() を試す
       await getCurrentWindow().hide();
       console.log("Window hide completed"); // デバッグ用
-      
+
       // macOS では app.hide() も試す
       await hide();
       console.log("App hide completed"); // デバッグ用
@@ -366,6 +375,18 @@
                   class="function-button hover:bg-orange-400!"
                 >
                   <i class="bi bi-git"></i>
+                </button>
+                <button
+                  data-annotate="button-copy-path"
+                  title="Copy project path"
+                  aria-label="Copy project path"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    copyProjectPath(project);
+                  }}
+                  class="function-button hover:bg-yellow-400!"
+                >
+                  <i class="bi bi-clipboard-fill" style="font-size: 0.9em;"></i>
                 </button>
               </div>
             </div>
