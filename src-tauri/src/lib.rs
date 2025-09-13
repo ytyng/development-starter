@@ -6,6 +6,9 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 use tauri::{Manager, State};
 
+mod config;
+use config::DirectoryConfig;
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProjectItem {
     pub name: String,
@@ -236,73 +239,88 @@ fn open_github_prs(project_path: String) -> Result<String, String> {
 }
 
 fn scan_workspace_folders() -> Result<AppData, String> {
-    // ホームディレクトリの workspace フォルダをスキャン
-    let home_dir =
-        std::env::var("HOME").map_err(|_| "HOME environment variable not found".to_string())?;
-
-    let workspace_path = PathBuf::from(&home_dir).join("workspace");
-
-    if !workspace_path.exists() {
-        return Err("Workspace directory does not exist".to_string());
-    }
-
-    println!("Scanning workspace directory: {:?}", workspace_path);
-
     let mut projects = Vec::new();
 
-    // workspace ディレクトリ内のフォルダをスキャン
-    let entries = fs::read_dir(&workspace_path)
-        .map_err(|e| format!("Failed to read workspace directory: {}", e))?;
+    // 1. workspace ディレクトリ内のサブディレクトリをスキャン
+    for workspace_dir in DirectoryConfig::get_workspace_scan_dirs() {
+        if !workspace_dir.exists() {
+            println!("Workspace directory does not exist: {:?}", workspace_dir);
+            continue;
+        }
 
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
-        let path = entry.path();
+        println!("Scanning workspace directory: {:?}", workspace_dir);
 
-        if path.is_dir() {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Unknown")
-                .to_string();
+        let entries = fs::read_dir(&workspace_dir)
+            .map_err(|e| format!("Failed to read workspace directory: {}", e))?;
 
-            // .code-workspace ファイルがあるかチェック
-            let has_workspace_file = fs::read_dir(&path)
-                .map(|entries| {
-                    entries.filter_map(|e| e.ok()).any(|e| {
-                        e.path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext == "code-workspace")
-                            .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(false);
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
+            let path = entry.path();
 
-            // フォルダの更新日時を取得
-            let modified_time = fs::metadata(&path)
-                .and_then(|metadata| metadata.modified())
-                .map(|time| {
-                    time.duration_since(SystemTime::UNIX_EPOCH)
-                        .map(|dur| dur.as_secs())
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
+            if path.is_dir() {
+                if let Some(project_item) = create_project_item(&path) {
+                    projects.push(project_item);
+                }
+            }
+        }
+    }
 
-            projects.push(ProjectItem {
-                name,
-                path: path.to_string_lossy().to_string(),
-                has_workspace_file,
-                modified_time,
-            });
+    // 2. 直接指定されたプロジェクトディレクトリを追加
+    for direct_dir in DirectoryConfig::get_direct_project_dirs() {
+        if direct_dir.exists() && direct_dir.is_dir() {
+            println!("Adding direct project directory: {:?}", direct_dir);
+            if let Some(project_item) = create_project_item(&direct_dir) {
+                projects.push(project_item);
+            }
+        } else {
+            println!("Direct project directory does not exist: {:?}", direct_dir);
         }
     }
 
     // 更新日時でソート（新しい順）
     projects.sort_by(|a, b| b.modified_time.cmp(&a.modified_time));
 
-    println!("Found {} projects", projects.len());
+    println!("Found {} projects total", projects.len());
 
     Ok(AppData { projects })
+}
+
+fn create_project_item(path: &PathBuf) -> Option<ProjectItem> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Unknown")
+        .to_string();
+
+    // .code-workspace ファイルがあるかチェック
+    let has_workspace_file = fs::read_dir(path)
+        .map(|entries| {
+            entries.filter_map(|e| e.ok()).any(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext == "code-workspace")
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+
+    // フォルダの更新日時を取得
+    let modified_time = fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .map(|time| {
+            time.duration_since(SystemTime::UNIX_EPOCH)
+                .map(|dur| dur.as_secs())
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+
+    Some(ProjectItem {
+        name,
+        path: path.to_string_lossy().to_string(),
+        has_workspace_file,
+        modified_time,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
