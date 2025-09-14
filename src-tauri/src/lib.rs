@@ -262,8 +262,15 @@ fn scan_workspace_folders() -> Result<AppData, String> {
             let path = entry.path();
 
             if path.is_dir() {
-                if let Some(project_item) = create_project_item(&path) {
-                    projects.push(project_item);
+                // ドットで始まるディレクトリを除外
+                if let Some(file_name) = path.file_name() {
+                    if let Some(name_str) = file_name.to_str() {
+                        if !name_str.starts_with('.') {
+                            if let Some(project_item) = create_project_item(&path) {
+                                projects.push(project_item);
+                            }
+                        }
+                    }
                 }
             }
         }
