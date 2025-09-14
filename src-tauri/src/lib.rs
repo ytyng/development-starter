@@ -241,17 +241,21 @@ fn open_github_prs(project_path: String) -> Result<String, String> {
 fn scan_workspace_folders() -> Result<AppData, String> {
     let mut projects = Vec::new();
 
-    // 1. workspace ディレクトリ内のサブディレクトリをスキャン
-    for workspace_dir in DirectoryConfig::get_workspace_scan_dirs() {
-        if !workspace_dir.exists() {
-            println!("Workspace directory does not exist: {:?}", workspace_dir);
+    // workspace ディレクトリと home-files ディレクトリをスキャン対象として結合
+    let mut scan_dirs = DirectoryConfig::get_workspace_scan_dirs();
+    scan_dirs.extend(DirectoryConfig::get_home_files_scan_dirs());
+
+    // ディレクトリ内のサブディレクトリをスキャン
+    for scan_dir in scan_dirs {
+        if !scan_dir.exists() {
+            println!("Scan directory does not exist: {:?}", scan_dir);
             continue;
         }
 
-        println!("Scanning workspace directory: {:?}", workspace_dir);
+        println!("Scanning directory: {:?}", scan_dir);
 
-        let entries = fs::read_dir(&workspace_dir)
-            .map_err(|e| format!("Failed to read workspace directory: {}", e))?;
+        let entries = fs::read_dir(&scan_dir)
+            .map_err(|e| format!("Failed to read directory: {}", e))?;
 
         for entry in entries {
             let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
@@ -262,18 +266,6 @@ fn scan_workspace_folders() -> Result<AppData, String> {
                     projects.push(project_item);
                 }
             }
-        }
-    }
-
-    // 2. 直接指定されたプロジェクトディレクトリを追加
-    for direct_dir in DirectoryConfig::get_direct_project_dirs() {
-        if direct_dir.exists() && direct_dir.is_dir() {
-            println!("Adding direct project directory: {:?}", direct_dir);
-            if let Some(project_item) = create_project_item(&direct_dir) {
-                projects.push(project_item);
-            }
-        } else {
-            println!("Direct project directory does not exist: {:?}", direct_dir);
         }
     }
 
