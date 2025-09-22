@@ -21,6 +21,14 @@
   let searchQuery = $state("");
   let selectedIndex = $state(0);
   let filteredProjects = $state<ProjectItem[]>([]);
+  let debounceTimer = $state<number | null>(null);
+
+  // 初期化時にfilteredProjectsを空配列で初期化
+  $effect(() => {
+    if (appData && filteredProjects.length === 0 && !searchQuery.trim()) {
+      filteredProjects = appData.projects;
+    }
+  });
 
   // 記号を除去して正規化する関数
   function normalizeString(str: string): string {
@@ -28,8 +36,8 @@
     return str.toLowerCase().replace(/[-_\s.]/g, "");
   }
 
-  // 検索フィルタ機能
-  $effect(() => {
+  // フィルタリング処理を実行する関数
+  function performSearch() {
     if (!appData) {
       filteredProjects = [];
       return;
@@ -55,6 +63,36 @@
     if (selectedIndex >= filteredProjects.length) {
       selectedIndex = Math.max(0, filteredProjects.length - 1);
     }
+  }
+
+  // デバウンス機能付きの検索フィルタ（searchQueryの変更のみを監視）
+  $effect(() => {
+    // searchQueryの変更を明示的に監視（依存関係追跡用）
+    searchQuery;
+
+    // appDataが読み込まれていない場合は何もしない
+    if (!appData) {
+      return;
+    }
+
+    // 既存のタイマーをクリア
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+    }
+
+    // 100ms後に検索処理を実行
+    debounceTimer = setTimeout(() => {
+      performSearch();
+      debounceTimer = null;
+    }, 100);
+
+    // クリーンアップ関数でタイマーをクリア
+    return () => {
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+    };
   });
 
   // 検索欄をクリアする関数
@@ -255,6 +293,8 @@
     try {
       appData = await invoke<AppData>("get_projects");
       loading = false;
+      // 初期検索を実行（全プロジェクト表示）
+      performSearch();
       // データ読み込み完了後にフォーカス
       setTimeout(() => {
         if (searchInputRef) {
@@ -410,7 +450,7 @@
             </div>
           {/each}
         {:else}
-          <div class="flex items-center justify-center flex-1">
+          <div class="flex items-center justify-center flex-1 p-6">
             <div class="text-gray-400">No projects match your search</div>
           </div>
         {/if}
