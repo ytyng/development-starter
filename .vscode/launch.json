@@ -6,26 +6,37 @@
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "tauri", "dev"],
+      "runtimeExecutable": "${env:HOME}/.asdf/shims/npm",
+      "runtimeArgs": [
+        "run",
+        "tauri",
+        "dev"
+      ],
       "console": "integratedTerminal",
       "env": {
         "NODE_ENV": "development"
       },
-      "skipFiles": ["<node_internals>/**"]
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
     },
     {
       "name": "Frontend Dev Server",
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeExecutable": "${env:HOME}/.asdf/shims/npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "console": "integratedTerminal",
       "env": {
         "NODE_ENV": "development"
       },
-      "skipFiles": ["<node_internals>/**"]
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
     },
     {
       "name": "Test with stdin - Normal",
@@ -36,35 +47,53 @@
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "env": {},
-      "stdio": ["pipe", "pipe", "pipe"]
+      "stdio": [
+        "pipe",
+        "pipe",
+        "pipe"
+      ]
     },
     {
       "name": "Test with stdin - Multiline",
       "type": "lldb",
       "request": "launch",
       "program": "${workspaceFolder}/src-tauri/target/debug/development-starter",
-      "args": ["--multiline"],
+      "args": [
+        "--multiline"
+      ],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "env": {},
-      "stdio": ["pipe", "pipe", "pipe"]
+      "stdio": [
+        "pipe",
+        "pipe",
+        "pipe"
+      ]
     },
     {
       "name": "Test with stdin - JSON",
-      "type": "lldb", 
+      "type": "lldb",
       "request": "launch",
       "program": "${workspaceFolder}/src-tauri/target/debug/development-starter",
-      "args": ["--json"],
+      "args": [
+        "--json"
+      ],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "env": {},
-      "stdio": ["pipe", "pipe", "pipe"]
+      "stdio": [
+        "pipe",
+        "pipe",
+        "pipe"
+      ]
     }
   ],
   "compounds": [
     {
       "name": "Launch Tauri Development",
-      "configurations": ["Tauri Dev"],
+      "configurations": [
+        "Tauri Dev"
+      ],
       "stopAll": true
     }
   ]

@@ -173,6 +173,24 @@ end tell"#,
 }
 
 #[tauri::command]
+fn open_iterm_4panes(project_path: String) -> Result<String, String> {
+    println!("Opening iTerm 4-panes for project: {}", project_path);
+
+    // AppleScript で iTerm を4分割起動
+    let applescript_path = format!("{}/home-files/applescript/iterm2/open_iterm2_as_4panes.applescript",
+        std::env::var("HOME").unwrap_or_else(|_| "/Users/ytyng".to_string())
+    );
+
+    let command_arg = format!("cd '{}' && source ${{HOME}}/home-files/sh/workon.sh", project_path);
+
+    std::process::Command::new(&applescript_path)
+        .arg(&command_arg)
+        .spawn()
+        .map(|_| "iTerm 4-panes opened".to_string())
+        .map_err(|e| format!("Failed to launch iTerm 4-panes: {}", e))
+}
+
+#[tauri::command]
 fn open_github(project_path: String) -> Result<String, String> {
     println!("Opening GitHub for project: {}", project_path);
 
@@ -376,6 +394,7 @@ pub fn run() {
             get_projects,
             open_vscode,
             open_iterm,
+            open_iterm_4panes,
             open_github,
             open_github_prs
         ])

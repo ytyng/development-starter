@@ -1,6 +1,5 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { exit } from "@tauri-apps/plugin-process";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { hide } from "@tauri-apps/api/app";
   import { onMount } from "svelte";
@@ -180,6 +179,21 @@
     }
   }
 
+  async function openITerm4Panes(
+    project: ProjectItem,
+    shouldHide: boolean = true,
+  ) {
+    try {
+      await invoke("open_iterm_4panes", { projectPath: project.path });
+      // プロジェクトを開いた後、指定された場合はアプリを非表示
+      if (shouldHide) {
+        await hideApp();
+      }
+    } catch (e) {
+      console.error("Failed to open iTerm 4-panes:", e);
+    }
+  }
+
   // 両方のアプリを起動してから非表示にする関数
   async function openBothApps(project: ProjectItem) {
     try {
@@ -217,14 +231,6 @@
       await hideApp();
     } catch (e) {
       console.error("Failed to copy project path:", e);
-    }
-  }
-
-  async function quitApp() {
-    try {
-      await exit(0);
-    } catch (error) {
-      console.error("Failed to exit app:", error);
     }
   }
 
@@ -351,6 +357,18 @@
                   class="function-button hover:bg-green-400!"
                 >
                   <i class="bi bi-terminal-fill"></i>
+                </button>
+                <button
+                  data-annotate="button-iterm-4panes"
+                  title="Open in iTerm (4-panes)"
+                  aria-label="Open in iTerm with 4 panes"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    openITerm4Panes(project, false);
+                  }}
+                  class="function-button hover:bg-teal-400!"
+                >
+                  <i class="bi bi-grid-fill"></i>
                 </button>
                 <button
                   data-annotate="button-github"
