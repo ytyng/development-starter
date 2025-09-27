@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tauri::{Manager, State};
 
 mod config;
@@ -24,11 +24,66 @@ pub struct AppData {
 
 pub struct AppState {
     pub data: Mutex<Option<AppData>>,
+    pub last_scan_time: Mutex<Option<SystemTime>>,
+    pub scan_mutex: Mutex<()>, // スキャン処理の排他制御用
+}
+
+// 30秒経過チェック関数
+fn is_scan_needed(last_scan_time: &Mutex<Option<SystemTime>>) -> bool {
+    let last_time = last_scan_time.lock().unwrap();
+    match *last_time {
+        Some(time) => {
+            match time.elapsed() {
+                Ok(elapsed) => elapsed >= Duration::from_secs(30),
+                Err(_) => true, // 時間取得エラーの場合はスキャンが必要と判断
+            }
+        }
+        None => true, // 初回実行時はスキャンが必要
+    }
+}
+
+// バックグラウンドでのスキャン更新を実行する関数
+fn update_scan_in_background(app_handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        if let Some(state) = app_handle.try_state::<AppState>() {
+            // 排他制御でスキャンの重複実行を防ぐ
+            if let Ok(_guard) = state.scan_mutex.try_lock() {
+                println!("Starting background scan...");
+
+                match scan_workspace_folders() {
+                    Ok(new_data) => {
+                        // データを更新
+                        if let Ok(mut data) = state.data.lock() {
+                            *data = Some(new_data);
+                            println!("Background scan completed successfully");
+                        }
+
+                        // スキャン時間を更新
+                        if let Ok(mut last_scan_time) = state.last_scan_time.lock() {
+                            *last_scan_time = Some(SystemTime::now());
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Background scan failed: {}", e);
+                    }
+                }
+            } else {
+                println!("Background scan skipped (already running)");
+            }
+        }
+    });
 }
 
 #[tauri::command]
-fn get_projects(state: State<AppState>) -> Result<AppData, String> {
+fn get_projects(app_handle: tauri::AppHandle, state: State<AppState>) -> Result<AppData, String> {
     println!("get_projects called");
+
+    // 30秒経過チェック、経過していればバックグラウンドスキャンを開始
+    if is_scan_needed(&state.last_scan_time) {
+        println!("30 seconds have passed, starting background scan...");
+        update_scan_in_background(app_handle);
+    }
+
     let data = state.data.lock().unwrap();
 
     match &*data {
@@ -368,10 +423,12 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .setup(move |app| {
             // アプリケーションステートを設定
             app.manage(AppState {
-                data: Mutex::new(initial_data),
+                data: Mutex::new(initial_data.clone()),
+                last_scan_time: Mutex::new(if initial_data.is_some() { Some(SystemTime::now()) } else { None }),
+                scan_mutex: Mutex::new(()),
             });
 
             // メインウインドウのクローズイベントをハンドル
