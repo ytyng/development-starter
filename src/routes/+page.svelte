@@ -16,7 +16,6 @@
   }
 
   let appData = $state<AppData | null>(null);
-  let loading = $state(true);
   let error = $state<string | null>(null);
   let searchQuery = $state("");
   let selectedIndex = $state(0);
@@ -272,6 +271,22 @@
     }
   }
 
+  async function reloadProjects() {
+    try {
+      appData = await invoke<AppData>("get_projects");
+      performSearch();
+      console.log("Projects reloaded");
+      // 再読み込み後にフォーカスを戻す
+      setTimeout(() => {
+        if (searchInputRef) {
+          searchInputRef.focus();
+        }
+      }, 100);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   async function hideApp() {
     try {
       console.log("hideApp called"); // デバッグ用
@@ -292,7 +307,6 @@
   onMount(async () => {
     try {
       appData = await invoke<AppData>("get_projects");
-      loading = false;
       // 初期検索を実行（全プロジェクト表示）
       performSearch();
       // データ読み込み完了後にフォーカス
@@ -303,7 +317,6 @@
       }, 100);
     } catch (e) {
       error = String(e);
-      loading = false;
     }
   });
 </script>
@@ -313,33 +326,35 @@
 <main
   class="h-screen w-full overflow-hidden bg-gray-900 text-white flex flex-col"
 >
-  {#if loading}
-    <div class="flex items-center justify-center flex-1">
-      <div class="text-gray-400">Loading workspace projects...</div>
+  <div class="flex flex-col h-full">
+    <!-- 検索ボックス（固定） -->
+    <div class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900">
+      <input
+        bind:this={searchInputRef}
+        bind:value={searchQuery}
+        placeholder="Search projects..."
+        class="w-full bg-gray-800 text-white px-4 py-2 rounded-lg border border-gray-600 focus:border-blue-500 focus:outline-none"
+        onkeydown={(e) => {
+          if ((e.key === "Backspace" || e.key === "Delete") && searchQuery === "") {
+            e.preventDefault();
+            reloadProjects();
+          }
+        }}
+      />
     </div>
-  {:else if error}
-    <div class="flex items-center justify-center flex-1">
-      <div class="text-red-400 text-center">
-        <div class="text-lg font-medium">Error</div>
-        <div class="text-sm mt-2">{error}</div>
-      </div>
-    </div>
-  {:else if appData && appData.projects.length > 0}
-    <div class="flex flex-col h-full">
-      <!-- 検索ボックス（固定） -->
-      <div class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900">
-        <input
-          bind:this={searchInputRef}
-          bind:value={searchQuery}
-          placeholder="Search projects..."
-          class="w-full bg-gray-800 text-white px-4 py-2 rounded-lg border border-gray-600 focus:border-blue-500 focus:outline-none"
-        />
-      </div>
 
-      <!-- プロジェクトリスト（スクロール可能） -->
-      <div
-        class="flex-1 overflow-y-auto overflow-x-hidden min-h-0 scrollbar-custom"
-      >
+    <!-- プロジェクトリスト（スクロール可能） -->
+    <div
+      class="flex-1 overflow-y-auto overflow-x-hidden min-h-0 scrollbar-custom"
+    >
+      {#if error}
+        <div class="flex items-center justify-center h-full">
+          <div class="text-red-400 text-center">
+            <div class="text-lg font-medium">Error</div>
+            <div class="text-sm mt-2">{error}</div>
+          </div>
+        </div>
+      {:else if appData && appData.projects.length > 0}
         {#if filteredProjects.length > 0}
           {#each filteredProjects as project, index}
             <div
@@ -450,37 +465,37 @@
             </div>
           {/each}
         {:else}
-          <div class="flex items-center justify-center flex-1 p-6">
+          <div class="flex items-center justify-center h-full p-6">
             <div class="text-gray-400">No projects match your search</div>
           </div>
         {/if}
-      </div>
+      {:else}
+        <div class="flex items-center justify-center h-full">
+          <div class="text-gray-400 text-center">
+            <div class="text-lg font-medium">No projects found</div>
+            <div class="text-sm mt-2">
+              Make sure ~/workspace directory exists and contains projects
+            </div>
+          </div>
+        </div>
+      {/if}
+    </div>
 
-      <!-- ヘルプ（固定） -->
-      <div
-        class="flex-shrink-0 p-3 bg-gray-800 border-t border-gray-700 text-sm text-gray-300"
-      >
-        <div class="text-xs">
-          <span class="tip">↑↓: Navigate</span>
-          <span class="tip">Enter: VSCode</span>
-          <span class="tip">Shift+Enter: iTerm</span>
-          <span class="tip">Option+Enter: Both</span>
-          <span class="tip">Ctrl+G: GitHub</span>
-          <span class="tip">Ctrl+R: Pull Requests</span>
-          <span class="tip">Esc Quit</span>
-        </div>
+    <!-- ヘルプ（固定） -->
+    <div
+      class="flex-shrink-0 p-3 bg-gray-800 border-t border-gray-700 text-sm text-gray-300"
+    >
+      <div class="text-xs">
+        <span class="tip">↑↓: Navigate</span>
+        <span class="tip">Enter: VSCode</span>
+        <span class="tip">Shift+Enter: iTerm</span>
+        <span class="tip">Option+Enter: Both</span>
+        <span class="tip">Ctrl+G: GitHub</span>
+        <span class="tip">Ctrl+R: Pull Requests</span>
+        <span class="tip">Esc Quit</span>
       </div>
     </div>
-  {:else}
-    <div class="flex items-center justify-center flex-1">
-      <div class="text-gray-400 text-center">
-        <div class="text-lg font-medium">No projects found</div>
-        <div class="text-sm mt-2">
-          Make sure ~/workspace directory exists and contains projects
-        </div>
-      </div>
-    </div>
-  {/if}
+  </div>
 </main>
 
 <style>
