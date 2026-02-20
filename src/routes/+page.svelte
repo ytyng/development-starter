@@ -20,18 +20,10 @@
   let searchQuery = $state("");
   let selectedIndex = $state(0);
   let filteredProjects = $state<ProjectItem[]>([]);
-  let debounceTimer = $state<number | null>(null);
-
-  // 初期化時にfilteredProjectsを空配列で初期化
-  $effect(() => {
-    if (appData && filteredProjects.length === 0 && !searchQuery.trim()) {
-      filteredProjects = appData.projects;
-    }
-  });
+  let debounceTimer: number | null = null;
 
   // 記号を除去して正規化する関数
   function normalizeString(str: string): string {
-    // ハイフン、アンダースコア、スペース、ドットなどの記号を削除
     return str.toLowerCase().replace(/[-_\s.]/g, "");
   }
 
@@ -41,7 +33,6 @@
       filteredProjects = [];
       return;
     }
-
     if (!searchQuery.trim()) {
       filteredProjects = appData.projects;
     } else {
@@ -57,47 +48,27 @@
       );
       filteredProjects = [...exactMatches, ...partialMatches];
     }
-
-    // 選択インデックスを調整
     if (selectedIndex >= filteredProjects.length) {
       selectedIndex = Math.max(0, filteredProjects.length - 1);
     }
   }
 
-  // デバウンス機能付きの検索フィルタ（searchQueryの変更のみを監視）
-  $effect(() => {
-    // searchQueryの変更を明示的に監視（依存関係追跡用）
-    searchQuery;
-
-    // appDataが読み込まれていない場合は何もしない
-    if (!appData) {
-      return;
-    }
-
-    // 既存のタイマーをクリア
+  // 検索入力時のデバウンスハンドラ
+  function handleSearchInput() {
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
     }
-
-    // 100ms後に検索処理を実行
     debounceTimer = setTimeout(() => {
       performSearch();
       debounceTimer = null;
     }, 100);
-
-    // クリーンアップ関数でタイマーをクリア
-    return () => {
-      if (debounceTimer !== null) {
-        clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
-    };
-  });
+  }
 
   // 検索欄をクリアする関数
   function clearSearch() {
     searchQuery = "";
     selectedIndex = 0;
+    performSearch();
   }
 
   // キーボードイベントハンドラ
@@ -119,6 +90,7 @@
       case "ArrowUp":
         event.preventDefault();
         selectedIndex = Math.max(0, selectedIndex - 1);
+        scrollToSelected(selectedIndex);
         break;
 
       case "ArrowDown":
@@ -127,24 +99,25 @@
           filteredProjects.length - 1,
           selectedIndex + 1,
         );
+        scrollToSelected(selectedIndex);
         break;
 
       case "n":
         if (event.ctrlKey) {
-          // Control + N: ↓キーの動き
           event.preventDefault();
           selectedIndex = Math.min(
             filteredProjects.length - 1,
             selectedIndex + 1,
           );
+          scrollToSelected(selectedIndex);
         }
         break;
 
       case "p":
         if (event.ctrlKey) {
-          // Control + P: ↑キーの動き
           event.preventDefault();
           selectedIndex = Math.max(0, selectedIndex - 1);
+          scrollToSelected(selectedIndex);
         }
         break;
 
@@ -303,6 +276,22 @@
   }
 
   let searchInputRef = $state<HTMLInputElement>();
+  let listContainerRef = $state<HTMLDivElement>();
+
+  // 選択項目がスクロールエリア中央付近に来るようにスクロール
+  function scrollToSelected(index: number) {
+    requestAnimationFrame(() => {
+      const container = listContainerRef;
+      if (!container) return;
+      const row = container.querySelector(
+        `[data-index="${index}"]`,
+      ) as HTMLElement | null;
+      if (!row) return;
+      const rowCenter = row.offsetTop + row.offsetHeight / 2;
+      const targetScroll = rowCenter - container.clientHeight / 2 - row.offsetHeight;
+      container.scrollTop = Math.max(0, targetScroll);
+    });
+  }
 
   onMount(async () => {
     try {
@@ -334,6 +323,7 @@
         bind:value={searchQuery}
         placeholder="Search projects..."
         class="w-full bg-gray-800 text-white px-4 py-2 rounded-lg border border-gray-600 focus:border-blue-500 focus:outline-none"
+        oninput={handleSearchInput}
         onkeydown={(e) => {
           if ((e.key === "Backspace" || e.key === "Delete") && searchQuery === "") {
             e.preventDefault();
@@ -345,6 +335,7 @@
 
     <!-- プロジェクトリスト（スクロール可能） -->
     <div
+      bind:this={listContainerRef}
       class="flex-1 overflow-y-auto overflow-x-hidden min-h-0 scrollbar-custom"
     >
       {#if error}
@@ -358,6 +349,7 @@
         {#if filteredProjects.length > 0}
           {#each filteredProjects as project, index}
             <div
+              data-index={index}
               class="project-row px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between relative"
               class:bg-blue-600={selectedIndex === index}
               class:hover:bg-blue-700={selectedIndex === index}
