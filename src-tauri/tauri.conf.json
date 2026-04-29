@@ -13,8 +13,8 @@
     "windows": [
       {
         "title": "development-starter",
-        "width": 400,
-        "height": 600
+        "width": 600,
+        "height": 700
       }
     ],
     "security": {
