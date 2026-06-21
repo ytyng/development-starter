@@ -383,11 +383,18 @@ fn get_open_vscode_paths(scan_dirs: &[PathBuf]) -> HashSet<String> {
 
 // VSCode で開いているプロジェクトのルートパス一覧を返す Tauri コマンド。
 // フロントエンドはプロジェクト一覧を描画した後に非同期で呼び出し、
-// 結果が返ってきたら該当プロジェクトの文字色を変える (描画をブロックしない)。
+// 結果が返ってきたら該当プロジェクトの文字色を変える。
+// 同期コマンドはメインスレッドで実行され、pgrep/lsof の spawn 中に UI が固まる
+// 可能性があるため、async コマンドにして spawn_blocking でブロッキング処理を
+// 専用スレッドに逃がす。
 #[tauri::command]
-fn get_open_vscode_project_paths() -> Vec<String> {
-    let scan_dirs = DirectoryConfig::get_all_scan_dirs();
-    get_open_vscode_paths(&scan_dirs).into_iter().collect()
+async fn get_open_vscode_project_paths() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let scan_dirs = DirectoryConfig::get_all_scan_dirs();
+        get_open_vscode_paths(&scan_dirs).into_iter().collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 fn scan_workspace_folders() -> Result<AppData, String> {
