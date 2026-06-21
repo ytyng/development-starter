@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { hide } from "@tauri-apps/api/app";
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
 
   interface ProjectItem {
     name: string;
@@ -16,6 +16,9 @@
   }
 
   let appData = $state<AppData | null>(null);
+  // VSCode で現在開いているプロジェクトのルートパス集合。
+  // 一覧描画をブロックしないよう、描画後に非同期で取得して色付けに使う。
+  let openPaths = $state<Set<string>>(new Set());
   let error = $state<string | null>(null);
   let searchQuery = $state("");
   let selectedIndex = $state(0);
@@ -244,10 +247,23 @@
     }
   }
 
+  // VSCode で開いているプロジェクトのパスを非同期で取得する。
+  // 一覧描画を待たせないため await せずに呼び出し、結果が返ったら色付けする。
+  async function loadOpenPaths() {
+    try {
+      const paths = await invoke<string[]>("get_open_vscode_project_paths");
+      openPaths = new Set(paths);
+    } catch (e) {
+      console.error("Failed to load open project paths:", e);
+    }
+  }
+
   async function reloadProjects() {
     try {
       appData = await invoke<AppData>("get_projects");
       performSearch();
+      // 起動中プロジェクトの色付けは描画をブロックしないよう非同期で更新
+      loadOpenPaths();
       console.log("Projects reloaded");
       // 再読み込み後にフォーカスを戻す
       setTimeout(() => {
@@ -277,6 +293,8 @@
 
   let searchInputRef = $state<HTMLInputElement>();
   let listContainerRef = $state<HTMLDivElement>();
+  // ウインドウフォーカス監視の解除関数
+  let unlistenFocus: (() => void) | null = null;
 
   // 選択項目がスクロールエリア中央付近に来るようにスクロール
   function scrollToSelected(index: number) {
@@ -298,15 +316,30 @@
       appData = await invoke<AppData>("get_projects");
       // 初期検索を実行（全プロジェクト表示）
       performSearch();
+      // 起動中プロジェクトの色付けは描画をブロックしないよう非同期で更新
+      loadOpenPaths();
       // データ読み込み完了後にフォーカス
       setTimeout(() => {
         if (searchInputRef) {
           searchInputRef.focus();
         }
       }, 100);
+      // このアプリは閉じても hide されるだけで onMount は再実行されないため、
+      // ウインドウが再表示/フォーカスされるたびに起動中状態を取り直す
+      unlistenFocus = await getCurrentWindow().onFocusChanged(
+        ({ payload: focused }) => {
+          if (focused) {
+            loadOpenPaths();
+          }
+        },
+      );
     } catch (e) {
       error = String(e);
     }
+  });
+
+  onDestroy(() => {
+    unlistenFocus?.();
   });
 </script>
 
@@ -368,7 +401,19 @@
               tabindex="0"
             >
               <div>
-                <div class="font-medium truncate">{project.name}</div>
+                <div class="font-medium flex items-center gap-2 min-w-0">
+                  <span
+                    class="truncate"
+                    class:text-yellow-200={openPaths.has(project.path)}
+                    >{project.name}</span
+                  >
+                  {#if openPaths.has(project.path)}
+                    <span
+                      class="flex-shrink-0 text-[10px] leading-none uppercase tracking-wide text-yellow-200 border border-yellow-200/60 rounded px-1.5 py-0.5"
+                      >Editing</span
+                    >
+                  {/if}
+                </div>
                 <div class="text-xs text-gray-400 truncate">{project.path}</div>
               </div>
               {#if project.has_workspace_file}

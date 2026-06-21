@@ -15,4 +15,11 @@ impl DirectoryConfig {
         let home_dir = std::env::var("HOME").unwrap_or_else(|_| "/Users/default".to_string());
         vec![PathBuf::from(&home_dir).join("home-files")]
     }
+
+    /// スキャン対象ディレクトリをすべて結合して返す
+    pub fn get_all_scan_dirs() -> Vec<PathBuf> {
+        let mut dirs = Self::get_workspace_scan_dirs();
+        dirs.extend(Self::get_home_files_scan_dirs());
+        dirs
+    }
 }
