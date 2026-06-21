@@ -107,6 +107,23 @@ npm run tauri build
 
 現在はテストスクリプトは削除済み。手動テストでアプリケーション動作確認を実施。
 
+## 技術的な注意点
+
+### Tauri の同期コマンドはメインスレッドで実行される
+
+`#[tauri::command]` の同期関数 (非 async) はメインスレッド (UI イベントループ) で
+実行される。外部プロセス呼び出し (`pgrep` / `lsof` など) やその他のブロッキング処理を
+同期コマンドで行うと、フロントエンドが `await` していなくても、その処理中は
+ウインドウが固まる。ブロッキング処理を含むコマンドは `async fn` にした上で
+`tauri::async_runtime::spawn_blocking` で専用スレッドに逃がすこと。
+
+### このアプリは close で終了せず hide される常駐型
+
+メインウインドウの `CloseRequested` を `prevent_close` してアプリを `hide` し、
+dock クリックや single-instance 起動で再表示する常駐型。そのため Svelte の
+`onMount` は初回しか走らない。再表示のたびに更新したい状態 (例: 起動中プロジェクトの
+ハイライト) は `getCurrentWindow().onFocusChanged` でフォーカス取得時に取り直すこと。
+
 ## コーディングルール
 
 - Tauri2, Svelte5, Tailwind4 の使い方は、Context7 MCP サーバーを参照
