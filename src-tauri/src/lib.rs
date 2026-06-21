@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -311,12 +312,89 @@ fn open_github_prs(project_path: String) -> Result<String, String> {
     }
 }
 
+// VSCode で現在開いているプロジェクトのルートパス集合を取得する。
+// lsof で VSCode プロセス群の cwd と開いている .code-workspace ファイルを調べ、
+// スキャン対象ディレクトリ配下のプロジェクトルートにマッピングする。
+// ps はワークスペースパスを引数に持たず、AppleScript はアクセシビリティ権限が
+// 必要で不安定なため、lsof を採用している。
+fn get_open_vscode_paths(scan_dirs: &[PathBuf]) -> HashSet<String> {
+    let mut open_paths = HashSet::new();
+    // 安定版 (Visual Studio Code.app) と Insiders 版 (Visual Studio Code - Insiders.app)
+    // の両方にマッチさせて VSCode プロセスの PID を取得する
+    let pgrep_output = match Command::new("pgrep")
+        .arg("-f")
+        .arg("Visual Studio Code")
+        .output()
+    {
+        Ok(output) => output,
+        Err(_) => return open_paths,
+    };
+    let pids = String::from_utf8_lossy(&pgrep_output.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(",");
+    if pids.is_empty() {
+        return open_paths;
+    }
+    // lsof の機械可読出力 (-F fn) で fd とファイル名を取得する。
+    // 一部の PID が消えていても lsof は部分的に出力するので status は見ない。
+    let lsof_output = match Command::new("lsof")
+        .arg("-p")
+        .arg(&pids)
+        .arg("-Ffn")
+        .output()
+    {
+        Ok(output) => output,
+        Err(_) => return open_paths,
+    };
+    let text = String::from_utf8_lossy(&lsof_output.stdout);
+    // scan_dir ごとに "<scan_dir>/" のプレフィックスを用意しておく
+    let prefixes: Vec<String> = scan_dirs
+        .iter()
+        .map(|dir| format!("{}/", dir.to_string_lossy()))
+        .collect();
+    let mut current_fd = String::new();
+    for line in text.lines() {
+        if let Some(fd) = line.strip_prefix('f') {
+            current_fd = fd.to_string();
+        } else if let Some(name) = line.strip_prefix('n') {
+            // cwd (フォルダで開いたウインドウ) か、開いている .code-workspace ファイル
+            // (ワークスペースで開いたウインドウ) のみを対象にする
+            let is_cwd = current_fd == "cwd";
+            let is_workspace_file = name.ends_with(".code-workspace");
+            if !is_cwd && !is_workspace_file {
+                continue;
+            }
+            // scan_dir 配下なら最初のパス成分をプロジェクトルートとして登録する
+            for prefix in &prefixes {
+                if let Some(rest) = name.strip_prefix(prefix.as_str()) {
+                    if let Some(project) = rest.split('/').next() {
+                        if !project.is_empty() {
+                            open_paths.insert(format!("{}{}", prefix, project));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    open_paths
+}
+
+// VSCode で開いているプロジェクトのルートパス一覧を返す Tauri コマンド。
+// フロントエンドはプロジェクト一覧を描画した後に非同期で呼び出し、
+// 結果が返ってきたら該当プロジェクトの文字色を変える (描画をブロックしない)。
+#[tauri::command]
+fn get_open_vscode_project_paths() -> Vec<String> {
+    let scan_dirs = DirectoryConfig::get_all_scan_dirs();
+    get_open_vscode_paths(&scan_dirs).into_iter().collect()
+}
+
 fn scan_workspace_folders() -> Result<AppData, String> {
     let mut projects = Vec::new();
 
     // workspace ディレクトリと home-files ディレクトリをスキャン対象として結合
-    let mut scan_dirs = DirectoryConfig::get_workspace_scan_dirs();
-    scan_dirs.extend(DirectoryConfig::get_home_files_scan_dirs());
+    let scan_dirs = DirectoryConfig::get_all_scan_dirs();
 
     // ディレクトリ内のサブディレクトリをスキャン
     for scan_dir in scan_dirs {
@@ -453,7 +531,8 @@ pub fn run() {
             open_iterm,
             open_iterm_4panes,
             open_github,
-            open_github_prs
+            open_github_prs,
+            get_open_vscode_project_paths
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
