@@ -70,6 +70,7 @@ margin_percent: 10
 - `get_projects`: ワークスペースフォルダをスキャンしてプロジェクト一覧を取得
 - `open_vscode`: VSCode でプロジェクトを開く
 - `open_iterm`: iTerm でプロジェクトディレクトリを開く  
+- `open_orca`: Orca でプロジェクトを開く (未登録なら `orca repo add` で登録してから起動)
 - `open_github`: GitHub プロジェクトページを開く
 - `open_github_prs`: GitHub Pull Requests ページを開く
 

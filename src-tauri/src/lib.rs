@@ -15,6 +15,7 @@ pub struct ProjectItem {
     pub name: String,
     pub path: String,
     pub has_workspace_file: bool,
+    pub is_git_repo: bool,
     pub modified_time: u64, // Unix timestamp (seconds since epoch)
 }
 
@@ -228,22 +229,101 @@ end tell"#,
         .map_err(|e| format!("Failed to launch iTerm: {}", e))
 }
 
+// orca CLI のパスを返す。
+// GUI (Finder / Dock) から起動された bundle アプリはシェルの PATH を継承せず、
+// /usr/local/bin や /opt/homebrew/bin が PATH に含まれないことがあるため、
+// 既知のインストール先を順に探してフルパスで指定する
+// (get_vscode_command が code-insiders をフルパス指定しているのと同じ理由)。
+// どの候補も見つからなければ PATH 解決に任せて "orca" を返す。
+fn get_orca_command() -> String {
+    let candidates = ["/usr/local/bin/orca", "/opt/homebrew/bin/orca"];
+    for candidate in candidates {
+        if std::path::Path::new(candidate).exists() {
+            return candidate.to_string();
+        }
+    }
+    "orca".to_string()
+}
+
+// Orca にこのパスのリポジトリが登録済みかを確認する。
+// `orca repo list --json` の出力に `"<project_path>"` (前後にダブルクオート付き) が
+// 含まれるかで判定する。JSON の path 値はダブルクオートで囲まれるため、閉じクオートまで
+// 一致させることで前方一致による誤検出 (例: /foo/bar と /foo/bar-2) を避けられる。
+fn is_orca_repo_registered(project_path: &str) -> bool {
+    let output = match Command::new(get_orca_command())
+        .args(["repo", "list", "--json"])
+        .output()
+    {
+        Ok(output) => output,
+        Err(_) => return false,
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout.contains(&format!("\"{}\"", project_path))
+}
+
+// Orca でプロジェクトを開く。
+// Orca には「特定リポジトリのウインドウを開く」CLI コマンドが無いため、
+// (1) Orca アプリを起動してランタイムを待ち、(2) 未登録なら repo add で登録し、
+// (3) Orca を前面に出す、という流れで対応する。
+// orca open や repo list/add は外部プロセス呼び出しでブロックしうるため、
+// async コマンドにして spawn_blocking で専用スレッドに逃がす。
 #[tauri::command]
-fn open_iterm_4panes(project_path: String) -> Result<String, String> {
-    println!("Opening iTerm 4-panes for project: {}", project_path);
+async fn open_orca(project_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        println!("Opening Orca for project: {}", project_path);
+        let orca = get_orca_command();
 
-    // AppleScript で iTerm を4分割起動
-    let applescript_path = format!("{}/home-files/applescript/iterm2/open_iterm2_as_4panes.applescript",
-        std::env::var("HOME").unwrap_or_else(|_| "/Users/ytyng".to_string())
-    );
+        // Orca は git リポジトリのみ扱えるため、.git が無いディレクトリは弾く。
+        // フロントエンドでもボタンを非活性化しているが、コマンドは任意パスを
+        // 受け取り得るため、バックエンドでも防御的に確認する。
+        if !std::path::Path::new(&project_path).join(".git").exists() {
+            return Err(format!("Not a git repository: {}", project_path));
+        }
 
-    let command_arg = format!("cd '{}' && source ${{HOME}}/home-files/sh/workon.sh", project_path);
+        // Orca を起動し、ランタイムが応答するまで待つ (起動済みなら即座に返る)。
+        // repo list / repo add はランタイム起動中でないと実行できないため、
+        // 必ず先に orca open を実行する。失敗すると後続の repo add も失敗し、
+        // 根本原因が分かりにくくなるため、ここで終了ステータスを確認して早期リターンする。
+        let open_output = Command::new(&orca)
+            .arg("open")
+            .output()
+            .map_err(|e| format!("Failed to launch Orca: {}", e))?;
+        if !open_output.status.success() {
+            return Err(format!(
+                "orca open failed: {}",
+                String::from_utf8_lossy(&open_output.stderr)
+            ));
+        }
 
-    std::process::Command::new(&applescript_path)
-        .arg(&command_arg)
-        .spawn()
-        .map(|_| "iTerm 4-panes opened".to_string())
-        .map_err(|e| format!("Failed to launch iTerm 4-panes: {}", e))
+        // 未登録なら登録する (repo add は冪等だが、無駄な変更を避けるため確認してから実行)。
+        let registered = is_orca_repo_registered(&project_path);
+        if !registered {
+            let output = Command::new(&orca)
+                .args(["repo", "add", "--path", &project_path, "--json"])
+                .output()
+                .map_err(|e| format!("Failed to register repo to Orca: {}", e))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "orca repo add failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+        }
+
+        // Orca を前面に表示する (既に起動済みでバックグラウンドの場合に前面化するため)。
+        let _ = Command::new("open").args(["-a", "Orca"]).spawn();
+
+        Ok(if registered {
+            "Opened Orca (already registered)".to_string()
+        } else {
+            "Registered repo and opened Orca".to_string()
+        })
+    })
+    .await
+    .map_err(|e| format!("Failed to run open_orca task: {}", e))?
 }
 
 #[tauri::command]
@@ -462,6 +542,12 @@ fn create_project_item(path: &PathBuf) -> Option<ProjectItem> {
         })
         .unwrap_or(false);
 
+    // git リポジトリかどうかをチェックする。
+    // 通常のリポジトリは .git ディレクトリ、worktree / submodule は .git ファイルなので、
+    // 種別を問わず .git の存在で判定する。Orca は git リポジトリのみ扱えるため、
+    // フロントエンドで Open in Orca ボタンの活性 / 非活性の判定に使う。
+    let is_git_repo = path.join(".git").exists();
+
     // フォルダの更新日時を取得
     let modified_time = fs::metadata(path)
         .and_then(|metadata| metadata.modified())
@@ -476,6 +562,7 @@ fn create_project_item(path: &PathBuf) -> Option<ProjectItem> {
         name,
         path: path.to_string_lossy().to_string(),
         has_workspace_file,
+        is_git_repo,
         modified_time,
     })
 }
@@ -536,7 +623,7 @@ pub fn run() {
             get_projects,
             open_vscode,
             open_iterm,
-            open_iterm_4panes,
+            open_orca,
             open_github,
             open_github_prs,
             get_open_vscode_project_paths
