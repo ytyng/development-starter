@@ -51,26 +51,30 @@ margin_percent: 10
 ### 主要機能
 
 - **プロジェクト検索**: インクリメンタル検索でプロジェクトを素早く絞り込み
-- **アプリケーション起動**: VSCode/iTerm を選択プロジェクトで起動
+- **アプリケーション起動**: Orca / VSCode / Beckwell / Claude Desktop / ChatGPT (Codex) / Astragal を選択プロジェクトで起動
 - **GitHub 連携**: プロジェクトの GitHub ページ・PR ページを開く
 - **キーボード操作**: 全機能をキーボードショートカットで実行可能
 
 #### キーボードショートカット
 
-- `↑↓`: プロジェクト選択移動  
-- `Enter`: VSCode で開く
-- `Shift+Enter`: iTerm で開く
-- `Option+Enter`: VSCode と iTerm 両方で開く
-- `g`: GitHub ページを開く
-- `p`: GitHub Pull Requests ページを開く
-- `Esc`: アプリ終了
+- `↑↓` / `Ctrl+N` `Ctrl+P`: プロジェクト選択移動
+- `Enter`: Orca で開く (git リポジトリでなければ VSCode)
+- `Shift+Enter`: VSCode で開く
+- `Option+Enter`: Beckwell で開く
+- `Ctrl+O`: Orca / `Ctrl+V`: VSCode / `Ctrl+B`: Beckwell / `Ctrl+A`: Astragal
+- `Ctrl+C`: Claude Desktop / `Ctrl+G`: ChatGPT (Codex)
+- `Ctrl+H`: GitHub ページ / `Ctrl+R`: GitHub Pull Requests ページ
+- `Esc`: アプリを隠す
 
 ### Tauri コマンド
 
 - `get_projects`: ワークスペースフォルダをスキャンしてプロジェクト一覧を取得
 - `open_vscode`: VSCode でプロジェクトを開く
-- `open_iterm`: iTerm でプロジェクトディレクトリを開く  
-- `open_orca`: Orca でプロジェクトを開く (未登録なら `orca repo add` で登録してから起動)
+- `open_orca`: Orca でプロジェクトを開く (未登録なら `orca repo add` で登録し、ワークツリーをアクティブにして `~/home-files/bin/orca-recently` で Recent 順の先頭に移動する)
+- `open_beckwell`: `beckwell <dir>` でそのディレクトリのチャットタブを開く
+- `open_claude_desktop`: `claude://code/new?folder=<dir>` を開く
+- `open_codex`: `codex://threads/new?path=<dir>` を開く (ChatGPT.app が codex:// を持つ)
+- `open_astragal`: `astragal --working-directory <dir>` で新しいタブを開く
 - `open_github`: GitHub プロジェクトページを開く
 - `open_github_prs`: GitHub Pull Requests ページを開く
 
