@@ -206,43 +206,182 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
         .map_err(|e| format!("Failed to launch VSCode: {}", e))
 }
 
-#[tauri::command]
-fn open_iterm(project_path: String) -> Result<String, String> {
-    println!("Opening iTerm for project: {}", project_path);
-
-    // iTerm を開いて指定フォルダでターミナルを起動
-    let script = format!(
-        r#"tell application "iTerm"
-    create window with default profile
-    tell current session of current window
-        write text "cd '{}' && workspace-bgcolor apply-vscode-bgcolor-to-iterm && source ${{HOME}}/home-files/sh/workon.sh"
-    end tell
-end tell"#,
-        project_path
-    );
-
-    std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(&script)
-        .spawn()
-        .map(|_| "iTerm opened".to_string())
-        .map_err(|e| format!("Failed to launch iTerm: {}", e))
-}
-
-// orca CLI のパスを返す。
-// GUI (Finder / Dock) から起動された bundle アプリはシェルの PATH を継承せず、
-// /usr/local/bin や /opt/homebrew/bin が PATH に含まれないことがあるため、
-// 既知のインストール先を順に探してフルパスで指定する
-// (get_vscode_command が code-insiders をフルパス指定しているのと同じ理由)。
-// どの候補も見つからなければ PATH 解決に任せて "orca" を返す。
-fn get_orca_command() -> String {
-    let candidates = ["/usr/local/bin/orca", "/opt/homebrew/bin/orca"];
+// 候補パスのうち最初に存在するものを返し、どれも無ければ fallback を返す。
+// GUI から起動された bundle アプリはシェルの PATH を継承しないため、
+// CLI はフルパスで指定する必要がある。
+fn find_command(candidates: &[&str], fallback: &str) -> String {
     for candidate in candidates {
         if std::path::Path::new(candidate).exists() {
             return candidate.to_string();
         }
     }
-    "orca".to_string()
+    fallback.to_string()
+}
+
+// URL のクエリ値をパーセントエンコードする。
+// パス区切りの '/' は claude:// / codex:// どちらも生のまま受け付けるので残す。
+fn encode_query_value(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    encoded
+}
+
+fn open_url_scheme(url: &str) -> Result<(), String> {
+    Command::new("open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open {}: {}", url, e))
+}
+
+#[tauri::command]
+fn open_astragal(project_path: String) -> Result<String, String> {
+    println!("Opening Astragal for project: {}", project_path);
+    // `astragal` コマンドは PATH へのインストールが任意 (メニューから入れる) なので、
+    // 未インストールでも動くようにアプリ本体のバイナリにフォールバックする。
+    // 起動済みなら single-instance 経由で既存ウインドウに新しいタブが開く。
+    let astragal = find_command(
+        &[
+            "/usr/local/bin/astragal",
+            "/Applications/Astragal.app/Contents/MacOS/astragal",
+        ],
+        "astragal",
+    );
+    Command::new(&astragal)
+        .arg("--working-directory")
+        .arg(&project_path)
+        .spawn()
+        .map(|_| "Astragal opened".to_string())
+        .map_err(|e| format!("Failed to launch Astragal: {}", e))
+}
+
+#[tauri::command]
+fn open_beckwell(project_path: String) -> Result<String, String> {
+    println!("Opening Beckwell for project: {}", project_path);
+    let beckwell = find_command(&["/usr/local/bin/beckwell"], "beckwell");
+    // ディレクトリ引数を渡すと、そのディレクトリを cwd にした新しいチャットタブが開く
+    Command::new(&beckwell)
+        .arg(&project_path)
+        .spawn()
+        .map(|_| "Beckwell opened".to_string())
+        .map_err(|e| format!("Failed to launch Beckwell: {}", e))
+}
+
+#[tauri::command]
+fn open_claude_desktop(project_path: String) -> Result<String, String> {
+    println!("Opening Claude Desktop for project: {}", project_path);
+    let url = format!(
+        "claude://code/new?folder={}",
+        encode_query_value(&project_path)
+    );
+    open_url_scheme(&url)?;
+    Ok("Claude Desktop opened".to_string())
+}
+
+// ChatGPT.app (bundle id: com.openai.codex) が codex:// スキームを持つ。
+// `codex://threads/new?path=<絶対パス>` で、そのフォルダを作業先にした新しいスレッドが開く。
+// 公開ドキュメントは無く、アプリ同梱の JS のディープリンク解析処理から確認した仕様。
+#[tauri::command]
+fn open_codex(project_path: String) -> Result<String, String> {
+    println!("Opening Codex for project: {}", project_path);
+    let url = format!(
+        "codex://threads/new?path={}",
+        encode_query_value(&project_path)
+    );
+    open_url_scheme(&url)?;
+    Ok("Codex opened".to_string())
+}
+
+fn get_orca_command() -> String {
+    find_command(&["/usr/local/bin/orca", "/opt/homebrew/bin/orca"], "orca")
+}
+
+// Orca の UI でプロジェクトのワークツリーをアクティブにする。
+// Orca CLI にはワークツリーを直接選択するコマンドが無いが、`terminal switch` は
+// そのターミナルが属するワークツリーへ UI を遷移させる (応答の navigated: true)。
+// 生きているターミナルが無いワークツリーでは、`terminal create --focus` で
+// ターミナルを作って遷移させる。
+fn activate_orca_worktree(orca: &str, project_path: &str) -> Result<(), String> {
+    let selector = format!("path:{}", project_path);
+    let output = Command::new(orca)
+        .args(["terminal", "list", "--worktree", &selector, "--json"])
+        .output()
+        .map_err(|e| format!("Failed to run orca terminal list: {}", e))?;
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Invalid JSON from orca terminal list: {}", e))?;
+    if json["ok"].as_bool() != Some(true) {
+        return Err(format!("orca terminal list failed: {}", json["error"]));
+    }
+    // 最後に出力があったターミナル = 直近に使っていたものを前面に出す
+    let handle = json["result"]["terminals"]
+        .as_array()
+        .and_then(|terminals| {
+            terminals
+                .iter()
+                .filter(|t| t["connected"].as_bool() == Some(true))
+                .max_by_key(|t| t["lastOutputAt"].as_u64().unwrap_or(0))
+        })
+        .and_then(|t| t["handle"].as_str())
+        .map(|s| s.to_string());
+    let Some(handle) = handle else {
+        let output = Command::new(orca)
+            .args(["terminal", "create", "--worktree", &selector, "--focus", "--json"])
+            .output()
+            .map_err(|e| format!("Failed to run orca terminal create: {}", e))?;
+        if !output.status.success() {
+            return Err(format!(
+                "orca terminal create failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        return Ok(());
+    };
+    let output = Command::new(orca)
+        .args(["terminal", "switch", "--terminal", &handle, "--json"])
+        .output()
+        .map_err(|e| format!("Failed to run orca terminal switch: {}", e))?;
+    // UI が遷移できなくても ok: true で navigated: false を返すことがあるため、遷移結果を見る
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Invalid JSON from orca terminal switch: {}", e))?;
+    if json["result"]["focus"]["navigated"].as_bool() != Some(true) {
+        return Err(format!("orca terminal switch did not navigate: {}", json));
+    }
+    Ok(())
+}
+
+// Orca のプロジェクト一覧 (Recent 順) で、このプロジェクトを一番上に移動する。
+// orca-recently は内部で `orca` を呼ぶが、GUI 起動のアプリの PATH には orca が
+// 無いことがあるため、ORCA_CLI_COMMAND でフルパスを渡す。
+// また shebang が `/usr/bin/env python3` で、GUI の PATH (/usr/bin:/bin:...) だと
+// macOS 同梱の Python 3.9 が選ばれ、`dict | None` の型注釈で TypeError になる。
+// Homebrew の python3 が先に見つかるよう PATH の先頭に足す。
+fn move_orca_project_to_top(orca: &str, project_path: &str) -> Result<(), String> {
+    let home_dir = std::env::var("HOME").unwrap_or_default();
+    let script = PathBuf::from(home_dir).join("home-files/bin/orca-recently");
+    let path = format!(
+        "/opt/homebrew/bin:/usr/local/bin:{}",
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = Command::new(&script)
+        .arg(project_path)
+        .env("PATH", path)
+        .env("ORCA_CLI_COMMAND", orca)
+        .output()
+        .map_err(|e| format!("Failed to run {:?}: {}", script, e))?;
+    if !output.status.success() {
+        return Err(format!(
+            "orca-recently failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(())
 }
 
 // Orca にこのパスのリポジトリが登録済みかを確認する。
@@ -267,7 +406,8 @@ fn is_orca_repo_registered(project_path: &str) -> bool {
 // Orca でプロジェクトを開く。
 // Orca には「特定リポジトリのウインドウを開く」CLI コマンドが無いため、
 // (1) Orca アプリを起動してランタイムを待ち、(2) 未登録なら repo add で登録し、
-// (3) Orca を前面に出す、という流れで対応する。
+// (3) ワークツリーをアクティブにして Recent 順の先頭に移動し、(4) Orca を前面に出す、
+// という流れで対応する。
 // orca open や repo list/add は外部プロセス呼び出しでブロックしうるため、
 // async コマンドにして spawn_blocking で専用スレッドに逃がす。
 #[tauri::command]
@@ -311,6 +451,14 @@ async fn open_orca(project_path: String) -> Result<String, String> {
                     String::from_utf8_lossy(&output.stderr)
                 ));
             }
+        }
+
+        // 前面化と並び替えは補助的な処理なので、失敗しても Orca の起動自体は成功扱いにする。
+        if let Err(e) = activate_orca_worktree(&orca, &project_path) {
+            eprintln!("{}", e);
+        }
+        if let Err(e) = move_orca_project_to_top(&orca, &project_path) {
+            eprintln!("{}", e);
         }
 
         // Orca を前面に表示する (既に起動済みでバックグラウンドの場合に前面化するため)。
@@ -622,7 +770,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_projects,
             open_vscode,
-            open_iterm,
+            open_astragal,
+            open_beckwell,
+            open_claude_desktop,
+            open_codex,
             open_orca,
             open_github,
             open_github_prs,
@@ -647,4 +798,24 @@ pub fn run() {
                 _ => {}
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_query_value_keeps_slashes_and_escapes_url_delimiters() {
+        // Arrange
+        let path = "/Users/me/my project&x=1#top/日本";
+
+        // Act
+        let encoded = encode_query_value(path);
+
+        // Assert
+        assert_eq!(
+            encoded,
+            "/Users/me/my%20project%26x%3D1%23top/%E6%97%A5%E6%9C%AC"
+        );
+    }
 }
