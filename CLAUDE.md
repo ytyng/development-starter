@@ -122,6 +122,13 @@ npm run tauri build
 ウインドウが固まる。ブロッキング処理を含むコマンドは `async fn` にした上で
 `tauri::async_runtime::spawn_blocking` で専用スレッドに逃がすこと。
 
+### GUI 起動時の PATH には Homebrew が無い
+
+Finder / Dock から起動した bundle アプリの PATH は `/usr/bin:/bin:/usr/sbin:/sbin` 程度で、
+`/opt/homebrew/bin` や `/usr/local/bin` を含まない。外部 CLI はフルパスで呼ぶ (`find_command`)。
+`#!/usr/bin/env python3` のスクリプトは macOS 同梱の古い Python 3.9 で動いてしまい、
+`dict | None` などの新しい構文で落ちるため、子プロセスの PATH 先頭に Homebrew を足して呼ぶ。
+
 ### このアプリは close で終了せず hide される常駐型
 
 メインウインドウの `CloseRequested` を `prevent_close` してアプリを `hide` し、
