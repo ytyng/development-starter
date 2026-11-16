@@ -108,6 +108,15 @@ npm run tauri dev
 npm run tauri build
 ```
 
+### ローカルインストール
+
+```bash
+npm run local-deploy
+```
+
+Developer ID で署名・公証・staple した .app を `/Applications` に入れる (j-menu の `Local deploy` からも実行できる)。
+Keychain に notarytool のプロファイル `cyberneura-notary` が必要。`SIGN_IDENTITY` (`Developer ID Application: <名前> (<TEAMID>)` 形式) / `NOTARY_PROFILE` / `DEST_DIR` 環境変数で上書きできる。
+
 ### テスト
 
 現在はテストスクリプトは削除済み。手動テストでアプリケーション動作確認を実施。
