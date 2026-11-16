@@ -1,0 +1,10 @@
+menu:
+  - title: Tauri dev
+    shell: npm run tauri dev
+
+  - title: Tauri build (.app)
+    shell: npm run tauri build -- --bundles app
+
+  - title: Local deploy (/Applications)
+    shell: npm run local-deploy
+    help: Build, sign, notarize and staple the .app, then install it in /Applications.
