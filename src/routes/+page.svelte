@@ -136,8 +136,10 @@
         break;
 
       case "Enter":
+        // ボタンにフォーカスがある時は、そのボタン自身のクリックに任せる。
+        // ここで処理すると、ボタンの動作を潰して選択中プロジェクトを起動してしまう。
+        if (event.target instanceof HTMLButtonElement) break;
         event.preventDefault();
-        clearSearch();
         if (event.shiftKey) {
           openVSCode(currentProject);
         } else if (event.altKey) {
@@ -174,10 +176,6 @@
     if (!action) return;
     event.preventDefault();
     if (key === "o" && !project.is_git_repo) return;
-    // GitHub 系はアプリを隠さず続けて操作できるので、検索も残す
-    if (key !== "h" && key !== "r") {
-      clearSearch();
-    }
     action(project);
   }
 
@@ -190,85 +188,88 @@
     }
   }
 
-  // アプリケーション起動関数
-  async function openVSCode(project: ProjectItem, shouldHide: boolean = true) {
+  // アクション実行中のプロジェクトのパス。該当行を暗くしてスピナーを出す。
+  // null でない間は他のアクションを受け付けない (二度押し防止)。
+  let runningActionPath = $state<string | null>(null);
+  let actionSequence = 0;
+  const ACTION_FEEDBACK_TIMEOUT_MS = 10000;
+
+  // アクションの失敗理由。画面下部のスナックバーに一定時間だけ表示する。
+  let snackbarMessage = $state<string | null>(null);
+  let snackbarTimer: ReturnType<typeof setTimeout> | null = null;
+  const SNACKBAR_DURATION_MS = 8000;
+
+  function hideSnackbar() {
+    if (snackbarTimer !== null) {
+      clearTimeout(snackbarTimer);
+      snackbarTimer = null;
+    }
+    snackbarMessage = null;
+  }
+
+  function showSnackbar(message: string) {
+    hideSnackbar();
+    snackbarMessage = message;
+    snackbarTimer = setTimeout(hideSnackbar, SNACKBAR_DURATION_MS);
+  }
+
+  // プロジェクトに対するアクションを 1 つ実行し、成功したらウインドウを隠す。
+  // 検索の解除は隠した後に行う。先に解除すると一覧が全件に戻り、
+  // スピナーを出している行が画面外に流れてしまう。
+  async function runAction(
+    project: ProjectItem,
+    action: () => Promise<unknown>,
+  ) {
+    if (runningActionPath !== null) return;
+    const sequence = ++actionSequence;
+    runningActionPath = project.path;
+    hideSnackbar();
+    // タイムアウト後に別のアクションが始まっていたら、遅れて完了した古いアクションは
+    // 画面に何もしない (新しいアクションの表示・検索・ウインドウを巻き込まないため)
+    const isLatest = () => actionSequence === sequence;
+    const endFeedback = () => {
+      if (isLatest()) {
+        runningActionPath = null;
+      }
+    };
+    // 外部プロセスが応答しないと invoke が返らず、行が操作不能のまま残るため時間で解除する
+    const timer = setTimeout(endFeedback, ACTION_FEEDBACK_TIMEOUT_MS);
     try {
-      console.log("openVSCode called, shouldHide:", shouldHide); // デバッグ用
-      await invoke("open_vscode", {
+      await action();
+      if (isLatest()) {
+        await hideApp();
+        clearSearch();
+      }
+    } catch (e) {
+      console.error("Failed to run action:", e);
+      if (isLatest()) {
+        showSnackbar(String(e));
+      }
+    } finally {
+      clearTimeout(timer);
+      endFeedback();
+    }
+  }
+
+  const invokeAction = (command: string) => (project: ProjectItem) =>
+    runAction(project, () => invoke(command, { projectPath: project.path }));
+
+  const openVSCode = (project: ProjectItem) =>
+    runAction(project, () =>
+      invoke("open_vscode", {
         projectPath: project.path,
         hasWorkspaceFile: project.has_workspace_file,
-      });
-      // プロジェクトを開いた後、指定された場合はアプリを非表示
-      if (shouldHide) {
-        console.log("Calling hideApp from openVSCode"); // デバッグ用
-        await hideApp();
-      }
-    } catch (e) {
-      console.error("Failed to open VSCode:", e);
-    }
-  }
-
-  async function openOrca(project: ProjectItem, shouldHide: boolean = true) {
-    try {
-      await invoke("open_orca", { projectPath: project.path });
-      // プロジェクトを開いた後、指定された場合はアプリを非表示
-      if (shouldHide) {
-        await hideApp();
-      }
-    } catch (e) {
-      console.error("Failed to open Orca:", e);
-    }
-  }
-
-  async function invokeAndHide(
-    command: string,
-    project: ProjectItem,
-    shouldHide: boolean,
-  ) {
-    try {
-      await invoke(command, { projectPath: project.path });
-      if (shouldHide) {
-        await hideApp();
-      }
-    } catch (e) {
-      console.error(`Failed to run ${command}:`, e);
-    }
-  }
-
-  const openAstragal = (project: ProjectItem, shouldHide = true) =>
-    invokeAndHide("open_astragal", project, shouldHide);
-  const openBeckwell = (project: ProjectItem, shouldHide = true) =>
-    invokeAndHide("open_beckwell", project, shouldHide);
-  const openClaudeDesktop = (project: ProjectItem, shouldHide = true) =>
-    invokeAndHide("open_claude_desktop", project, shouldHide);
-  const openCodex = (project: ProjectItem, shouldHide = true) =>
-    invokeAndHide("open_codex", project, shouldHide);
-
-  async function openGitHub(project: ProjectItem) {
-    try {
-      await invoke("open_github", { projectPath: project.path });
-    } catch (e) {
-      console.error("Failed to open GitHub:", e);
-    }
-  }
-
-  async function openGitHubPRs(project: ProjectItem) {
-    try {
-      await invoke("open_github_prs", { projectPath: project.path });
-    } catch (e) {
-      console.error("Failed to open GitHub PRs:", e);
-    }
-  }
-
-  async function copyProjectPath(project: ProjectItem) {
-    try {
-      await navigator.clipboard.writeText(project.path);
-      console.log("Project path copied to clipboard:", project.path);
-      await hideApp();
-    } catch (e) {
-      console.error("Failed to copy project path:", e);
-    }
-  }
+      }),
+    );
+  const openOrca = invokeAction("open_orca");
+  const openAstragal = invokeAction("open_astragal");
+  const openBeckwell = invokeAction("open_beckwell");
+  const openClaudeDesktop = invokeAction("open_claude_desktop");
+  const openCodex = invokeAction("open_codex");
+  const openGitHub = invokeAction("open_github");
+  const openGitHubPRs = invokeAction("open_github_prs");
+  const copyProjectPath = (project: ProjectItem) =>
+    runAction(project, () => navigator.clipboard.writeText(project.path));
 
   // VSCode で開いているプロジェクトのパスを非同期で取得する。
   // 一覧描画を待たせないため await せずに呼び出し、結果が返ったら色付けする。
@@ -300,6 +301,8 @@
   }
 
   async function hideApp() {
+    // 隠れている間はタイマーが間引かれ、再表示した時に古いエラーが残って見えるため先に消す
+    hideSnackbar();
     try {
       console.log("hideApp called"); // デバッグ用
       // まず window.hide() を試す
@@ -472,9 +475,9 @@
               class="project-row px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between relative"
               class:bg-blue-600={selectedIndex === index}
               class:hover:bg-blue-700={selectedIndex === index}
+              aria-busy={runningActionPath === project.path}
               onclick={() => {
                 selectedIndex = index;
-                clearSearch();
                 openDefault(project);
               }}
               onfocusin={() => {
@@ -529,7 +532,7 @@
                     // git リポジトリでない場合は無効。ここでクリックを握り潰すことで、
                     // 親 (.project-row) の onclick (デフォルトアクション) への伝播も確実に防ぐ。
                     if (!project.is_git_repo) return;
-                    openOrca(project, false);
+                    openOrca(project);
                   }}
                   class={`function-button ${
                     project.is_git_repo
@@ -560,7 +563,7 @@
                   aria-label="Open in VSCode"
                   onclick={(e) => {
                     e.stopPropagation();
-                    openVSCode(project, false);
+                    openVSCode(project);
                   }}
                   class="function-button hover:bg-blue-400!"
                 >
@@ -572,7 +575,7 @@
                   aria-label="Open in Beckwell"
                   onclick={(e) => {
                     e.stopPropagation();
-                    openBeckwell(project, false);
+                    openBeckwell(project);
                   }}
                   class="function-button hover:bg-indigo-400!"
                 >
@@ -584,7 +587,7 @@
                   aria-label="Open in Claude Desktop"
                   onclick={(e) => {
                     e.stopPropagation();
-                    openClaudeDesktop(project, false);
+                    openClaudeDesktop(project);
                   }}
                   class="function-button hover:bg-orange-300!"
                 >
@@ -599,7 +602,7 @@
                   aria-label="Open in ChatGPT (Codex)"
                   onclick={(e) => {
                     e.stopPropagation();
-                    openCodex(project, false);
+                    openCodex(project);
                   }}
                   class="function-button hover:bg-emerald-400!"
                 >
@@ -614,7 +617,7 @@
                   aria-label="Open in Astragal"
                   onclick={(e) => {
                     e.stopPropagation();
-                    openAstragal(project, false);
+                    openAstragal(project);
                   }}
                   class="function-button hover:bg-green-400!"
                 >
@@ -657,6 +660,17 @@
                   <i class="bi bi-clipboard-fill" style="font-size: 0.9em;"></i>
                 </button>
               </div>
+              {#if runningActionPath === project.path}
+                <div
+                  class="absolute inset-0 z-30 flex items-center justify-center bg-black/40 cursor-progress"
+                  role="status"
+                  aria-label="Running"
+                >
+                  <div
+                    class="h-6 w-6 rounded-full border-2 border-white/30 border-t-white animate-spin"
+                  ></div>
+                </div>
+              {/if}
             </div>
           {/each}
         {:else}
@@ -678,8 +692,31 @@
 
     <!-- ヘルプ（固定） -->
     <div
-      class="flex-shrink-0 p-3 bg-gray-800 border-t border-gray-700 text-sm text-gray-300"
+      class="relative flex-shrink-0 p-3 bg-gray-800 border-t border-gray-700 text-sm text-gray-300"
     >
+      {#if snackbarMessage}
+        <div
+          class="absolute bottom-full inset-x-0 z-40 flex justify-center p-3 pointer-events-none"
+        >
+          <div
+            data-annotate="snackbar-error"
+            role="alert"
+            class="pointer-events-auto flex items-start gap-3 max-w-full rounded-lg bg-red-600 px-4 py-2 text-white shadow-lg"
+          >
+            <div class="min-w-0 max-h-32 overflow-y-auto break-words whitespace-pre-wrap">
+              {snackbarMessage}
+            </div>
+            <button
+              data-annotate="button-snackbar-close"
+              aria-label="Close"
+              class="flex-shrink-0 cursor-pointer"
+              onclick={hideSnackbar}
+            >
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+        </div>
+      {/if}
       <div class="text-xs">
         <span class="tip">↑↓: Navigate</span>
         <span class="tip">Enter: Orca</span>
