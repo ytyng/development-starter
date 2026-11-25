@@ -77,6 +77,8 @@
 
   // キーボードイベントハンドラ
   async function handleKeydown(event: KeyboardEvent) {
+    lastKeydownAt = Date.now();
+    cancelFocusRetry();
     // ESC キーは常に処理
     if (event.key === "Escape") {
       event.preventDefault();
@@ -93,12 +95,16 @@
     switch (event.key) {
       case "ArrowUp":
         event.preventDefault();
+        lastNavigationAt = Date.now();
+        focusSearchInput();
         selectedIndex = Math.max(0, selectedIndex - 1);
         scrollToSelected(selectedIndex);
         break;
 
       case "ArrowDown":
         event.preventDefault();
+        lastNavigationAt = Date.now();
+        focusSearchInput();
         selectedIndex = Math.min(
           filteredProjects.length - 1,
           selectedIndex + 1,
@@ -109,6 +115,8 @@
       case "n":
         if (event.ctrlKey) {
           event.preventDefault();
+          lastNavigationAt = Date.now();
+          focusSearchInput();
           selectedIndex = Math.min(
             filteredProjects.length - 1,
             selectedIndex + 1,
@@ -120,6 +128,8 @@
       case "p":
         if (event.ctrlKey) {
           event.preventDefault();
+          lastNavigationAt = Date.now();
+          focusSearchInput();
           selectedIndex = Math.max(0, selectedIndex - 1);
           scrollToSelected(selectedIndex);
         }
@@ -308,6 +318,53 @@
   let listContainerRef = $state<HTMLDivElement>();
   // ウインドウフォーカス監視の解除関数
   let unlistenFocus: (() => void) | null = null;
+  let lastNavigationAt = 0;
+  let autoFocusTimer: ReturnType<typeof setInterval> | null = null;
+  const AUTO_FOCUS_INTERVAL_MS = 5000;
+  const AUTO_FOCUS_IDLE_MS = 20000;
+
+  let focusRetryTimers: ReturnType<typeof setTimeout>[] = [];
+  let lastKeydownAt = 0;
+  let composing = false;
+  const FOCUS_RETRY_SUPPRESS_MS = 1000;
+
+  function focusSearchInput() {
+    if (searchInputRef && document.activeElement !== searchInputRef) {
+      searchInputRef.focus();
+    }
+  }
+
+  function cancelFocusRetry() {
+    focusRetryTimers.forEach(clearTimeout);
+    focusRetryTimers = [];
+  }
+
+  // Mission Control で別スペースから戻った直後などは、ウインドウのフォーカス取得と
+  // WebView のキー入力受付が揃わず focus() が効かないことがあるため、時間差で複数回試す。
+  // DOM 上は検索欄が activeElement のまま入力を受け付けない状態もあり得るので、blur してから当て直す。
+  // blur は IME の未確定文字を確定・破棄させるため、ユーザーが操作を始めていたら当て直さない。
+  // Tauri と DOM のフォーカス通知は到着順が不定で、キー操作の後に遅れて届くこともある
+  function focusSearchInputWithRetry() {
+    cancelFocusRetry();
+    const scheduledAt = Date.now();
+    if (scheduledAt - lastKeydownAt < FOCUS_RETRY_SUPPRESS_MS) return;
+    focusRetryTimers = [0, 100, 300, 800].map((delay) =>
+      setTimeout(() => {
+        if (composing || lastKeydownAt >= scheduledAt) return;
+        searchInputRef?.blur();
+        searchInputRef?.focus();
+      }, delay),
+    );
+  }
+
+  // 再アクティブ時の取りこぼし対策の保険。入力中・選択操作中は邪魔しない。
+  // Tab で一覧内へ移したフォーカスを戻すと、次の Tab の起点がずれて意図しない行を開くため一覧内は除外する
+  function autoFocusIfIdle() {
+    if (searchQuery !== "") return;
+    if (Date.now() - lastNavigationAt < AUTO_FOCUS_IDLE_MS) return;
+    if (listContainerRef?.contains(document.activeElement)) return;
+    focusSearchInput();
+  }
 
   // 選択項目がスクロールエリア中央付近に来るようにスクロール
   function scrollToSelected(index: number) {
@@ -325,6 +382,22 @@
   }
 
   onMount(async () => {
+    window.addEventListener("focus", focusSearchInputWithRetry);
+    autoFocusTimer = setInterval(autoFocusIfIdle, AUTO_FOCUS_INTERVAL_MS);
+    try {
+      // このアプリは閉じても hide されるだけで onMount は再実行されないため、
+      // ウインドウが再表示/フォーカスされるたびに起動中状態を取り直す
+      unlistenFocus = await getCurrentWindow().onFocusChanged(
+        ({ payload: focused }) => {
+          if (focused) {
+            loadOpenPaths();
+            focusSearchInputWithRetry();
+          }
+        },
+      );
+    } catch (e) {
+      console.error("Failed to listen window focus:", e);
+    }
     try {
       appData = await invoke<AppData>("get_projects");
       // 初期検索を実行（全プロジェクト表示）
@@ -337,15 +410,6 @@
           searchInputRef.focus();
         }
       }, 100);
-      // このアプリは閉じても hide されるだけで onMount は再実行されないため、
-      // ウインドウが再表示/フォーカスされるたびに起動中状態を取り直す
-      unlistenFocus = await getCurrentWindow().onFocusChanged(
-        ({ payload: focused }) => {
-          if (focused) {
-            loadOpenPaths();
-          }
-        },
-      );
     } catch (e) {
       error = String(e);
     }
@@ -353,6 +417,9 @@
 
   onDestroy(() => {
     unlistenFocus?.();
+    window.removeEventListener("focus", focusSearchInputWithRetry);
+    if (autoFocusTimer !== null) clearInterval(autoFocusTimer);
+    cancelFocusRetry();
   });
 </script>
 
@@ -370,6 +437,12 @@
         placeholder="Search projects..."
         class="w-full bg-gray-800 text-white px-4 py-2 rounded-lg border border-gray-600 focus:border-blue-500 focus:outline-none"
         oninput={handleSearchInput}
+        oncompositionstart={() => {
+          composing = true;
+        }}
+        oncompositionend={() => {
+          composing = false;
+        }}
         onkeydown={(e) => {
           if ((e.key === "Backspace" || e.key === "Delete") && searchQuery === "") {
             e.preventDefault();
@@ -403,6 +476,10 @@
                 selectedIndex = index;
                 clearSearch();
                 openDefault(project);
+              }}
+              onfocusin={() => {
+                // 自動フォーカスで検索欄へ戻されても、Enter が Tab で選んだ行 (行内ボタンを含む) を開くようにする
+                selectedIndex = index;
               }}
               onkeydown={(e) => {
                 // 起動はウインドウの keydown に任せる (ここでも起動すると二重に開く)。
