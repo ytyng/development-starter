@@ -112,6 +112,12 @@ serde_json = "1"
 npm run tauri dev
 ```
 
+インストール済みのアプリが起動していると、single-instance により dev ビルドは既存のウインドウを前面に出して終了する。両方を同時に動かす時は identifier を変えて起動する。
+
+```bash
+npm run tauri dev -- --config '{"identifier":"com.ytyng.development-starter.devtest"}'
+```
+
 ### リリースビルド  
 
 ```bash
@@ -154,6 +160,9 @@ Finder / Dock から起動した bundle アプリの PATH は `/usr/bin:/bin:/us
 dock クリックや single-instance 起動で再表示する常駐型。そのため Svelte の
 `onMount` は初回しか走らない。再表示のたびに更新したい状態 (例: 起動中プロジェクトの
 ハイライト) は `getCurrentWindow().onFocusChanged` でフォーカス取得時に取り直すこと。
+
+ウインドウが隠れている間、WebKit は `setTimeout` を大きく間引く (10 秒のタイマーが
+約 29 秒後に発火した)。時間で消す表示 (スナックバーなど) は、隠す時点で明示的に消すこと。
 
 ## コーディングルール
 
