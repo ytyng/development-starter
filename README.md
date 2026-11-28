@@ -85,3 +85,6 @@ JSON形式で入力を受け取り、各オブジェクトの`label`と`text`フ
 ./tests/json.sh
 ```
 
+## ライセンス
+
+MIT License。[LICENSE](LICENSE) を参照。
