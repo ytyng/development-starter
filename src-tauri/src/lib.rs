@@ -3,9 +3,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
-use tauri::{Manager, State};
+use tauri::webview::PageLoadEvent;
+use tauri::{Manager, Runtime, State};
 
 mod config;
 use config::DirectoryConfig;
@@ -45,6 +47,26 @@ fn is_scan_needed(last_scan_time: &Mutex<Option<SystemTime>>) -> bool {
 }
 
 // バックグラウンドでのスキャン更新を実行する関数
+// 起動直後の白い画面を見せないため、メインウインドウは非表示で作り、初回のページ読み込み完了後に表示する。
+// 先に single-instance / dock Reopen で表示された後は、自動表示で閉じたウインドウを出し直さない。
+static MAIN_WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+
+fn show_main_window<R: Runtime, M: Manager<R>>(manager: &M) {
+    if let Some(window) = manager.get_webview_window("main") {
+        let _ = window.unminimize();
+        if window.show().is_ok() {
+            MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+        }
+        let _ = window.set_focus();
+    }
+}
+
+fn show_main_window_initially<R: Runtime, M: Manager<R>>(manager: &M) {
+    if !MAIN_WINDOW_SHOWN.load(Ordering::SeqCst) {
+        show_main_window(manager);
+    }
+}
+
 fn update_scan_in_background(app_handle: tauri::AppHandle) {
     std::thread::spawn(move || {
         if let Some(state) = app_handle.try_state::<AppState>() {
@@ -733,13 +755,14 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .on_page_load(move |webview, payload| {
+            if webview.label() == "main" && payload.event() == PageLoadEvent::Finished {
+                show_main_window_initially(webview);
+            }
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // 新しいインスタンスが起動した時に既存のメインウィンドウにフォーカスを当てる
-            if let Some(webview_window) = app.get_webview_window("main") {
-                let _ = webview_window.unminimize();
-                let _ = webview_window.show();
-                let _ = webview_window.set_focus();
-            }
+            show_main_window(app);
         }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
@@ -765,6 +788,15 @@ pub fn run() {
                 });
             }
 
+            // ページ読み込みが完了しない場合でも、ウインドウが出ないままにはしない。
+            // フラグの確認と表示の間にユーザーの表示・非表示操作が割り込まないよう、メインスレッドで行う
+            let app_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                let handle = app_handle.clone();
+                let _ = app_handle.run_on_main_thread(move || show_main_window_initially(&handle));
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -789,11 +821,7 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { has_visible_windows: _, .. } => {
                     // macOS の dock アイコンクリック時の処理
-                    if let Some(webview_window) = app_handle.get_webview_window("main") {
-                        let _ = webview_window.unminimize();
-                        let _ = webview_window.show();
-                        let _ = webview_window.set_focus();
-                    }
+                    show_main_window(app_handle);
                 }
                 _ => {}
             }

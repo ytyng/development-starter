@@ -116,6 +116,8 @@ npm run tauri dev
 
 ```bash
 npm run tauri dev -- --config '{"identifier":"com.ytyng.development-starter.devtest"}'
+# pnpm は `--` をそのまま tauri に渡し、cargo への引数扱いになるので `--` を付けない
+pnpm tauri dev --config '{"identifier":"com.ytyng.development-starter.devtest"}'
 ```
 
 ### リリースビルド  
@@ -163,6 +165,12 @@ dock クリックや single-instance 起動で再表示する常駐型。その�
 
 ウインドウが隠れている間、WebKit は `setTimeout` を大きく間引く (10 秒のタイマーが
 約 29 秒後に発火した)。時間で消す表示 (スナックバーなど) は、隠す時点で明示的に消すこと。
+
+### 起動時に白い画面を出さない
+
+メインウインドウは `tauri.conf.json` で `visible: false` / `backgroundColor` / `theme: Dark` にして作り、
+Rust の `on_page_load` で初回の読み込み完了後に `show` する (5 秒経っても表示できていなければ、もう一度表示を試みる)。
+`app.html` の `<html>` / `<body>` にもインラインで背景色を書き、Tailwind の CSS が読み込まれる前から暗くする。
 
 ## コーディングルール
 
