@@ -10,6 +10,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{Manager, Runtime, State};
 
 mod config;
+mod placement;
 use config::DirectoryConfig;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -51,8 +52,75 @@ fn is_scan_needed(last_scan_time: &Mutex<Option<SystemTime>>) -> bool {
 // 先に single-instance / dock Reopen で表示された後は、自動表示で閉じたウインドウを出し直さない。
 static MAIN_WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
 
+// マウスカーソルのあるモニターへウインドウを移す。
+// モニターとカーソルは Tauri の API ではなく AppKit から point で読む。Tauri の API はモニターごとに違う scale を
+// 掛けた値を返すうえ、tauri-runtime-wry 2.10 以前の macOS の work_area は y がメニューバーの分ずれている。
+// 移動も NSWindow を直接操作する。Tauri の set_position はメインキューに非同期で積まれるため、直後の show が先に
+// 効き、元の位置で一瞬表示されてしまう。最小化の解除も元の位置から始まるので、unminimize より先に呼ぶこと。
+// AppKit はメインスレッド専用なので、メインスレッドから呼ぶこと (それ以外では何もしない)
+#[cfg(target_os = "macos")]
+fn move_to_cursor_monitor<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSScreen, NSWindow, NSWindowStyleMask};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let screens = NSScreen::screens(mtm);
+    let Some(primary_height) = screens
+        .firstObject()
+        .map(|screen| screen.frame().size.height)
+    else {
+        return;
+    };
+    let flip = |rect: NSRect| {
+        placement::Rect::from_appkit(
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+            primary_height,
+        )
+    };
+    let monitors: Vec<placement::Monitor> = screens
+        .iter()
+        .map(|screen| placement::Monitor {
+            bounds: flip(screen.frame()),
+            work_area: flip(screen.visibleFrame()),
+        })
+        .collect();
+    // SAFETY: 引数を取らず NSPoint を返すだけのクラスメソッド
+    let mouse = unsafe { NSEvent::mouseLocation() };
+    let cursor = (mouse.x, primary_height - mouse.y);
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: Tauri が返す NSWindow のポインタは autorelease 済みで、現在の autorelease pool の間は有効。
+    // メインスレッドで、この関数の中だけで使い終える
+    let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
+    // ネイティブのフルスクリーンはその画面の Space に属しているので、位置を変えても他の画面へは移らない
+    if ns_window
+        .styleMask()
+        .contains(NSWindowStyleMask::FullScreen)
+    {
+        return;
+    }
+    let current = flip(ns_window.frame());
+    if let Some(frame) = placement::place(&monitors, cursor, current) {
+        let origin = NSPoint::new(frame.x, primary_height - (frame.y + frame.height));
+        ns_window.setFrame_display(
+            NSRect::new(origin, NSSize::new(frame.width, frame.height)),
+            true,
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn move_to_cursor_monitor<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
+
 fn show_main_window<R: Runtime, M: Manager<R>>(manager: &M) {
     if let Some(window) = manager.get_webview_window("main") {
+        move_to_cursor_monitor(&window);
         let _ = window.unminimize();
         if window.show().is_ok() {
             MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
@@ -761,8 +829,10 @@ pub fn run() {
             }
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // 新しいインスタンスが起動した時に既存のメインウィンドウにフォーカスを当てる
-            show_main_window(app);
+            // 新しいインスタンスが起動した時に既存のメインウィンドウにフォーカスを当てる。
+            // このコールバックは非同期ランタイムのスレッドで呼ばれるので、メインスレッドに移す
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || show_main_window(&handle));
         }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
