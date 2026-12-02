@@ -166,6 +166,16 @@ dock クリックや single-instance 起動で再表示する常駐型。その�
 ウインドウが隠れている間、WebKit は `setTimeout` を大きく間引く (10 秒のタイマーが
 約 29 秒後に発火した)。時間で消す表示 (スナックバーなど) は、隠す時点で明示的に消すこと。
 
+### ウインドウはマウスカーソルのあるモニターに出す
+
+`show_main_window` で表示する前に、ウインドウが別のモニターに属していれば (重なる面積が最も大きいモニターで判定)、
+カーソルのあるモニターの作業領域の中央へ移す。作業領域より大きい軸は作業領域の大きさに詰める。
+同じモニターに属していれば、ユーザーが置いた位置を保つ。ネイティブのフルスクリーン中は動かさない。
+モニターとカーソルは Tauri の API ではなく AppKit (`NSScreen` / `NSEvent::mouseLocation`) から point で読み、`placement::place` で計算する。
+Tauri の API はモニターごとに違う scale を掛けた値を返すうえ、tauri-runtime-wry 2.10 以前の macOS の `work_area` は y がメニューバーの分ずれているため。
+移動も `NSWindow::setFrame:display:` で同期的に行う。Tauri の `set_position` は非同期で、直後の `show` / `unminimize` が元の位置で先に効くため。
+`NSScreen` はメインスレッドでしか使えないので、`show_main_window` はメインスレッドから呼ぶ (single-instance のコールバックは `run_on_main_thread` で移している)。
+
 ### 起動時に白い画面を出さない
 
 メインウインドウは `tauri.conf.json` で `visible: false` / `backgroundColor` / `theme: Dark` にして作り、
