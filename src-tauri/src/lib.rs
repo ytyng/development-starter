@@ -352,6 +352,41 @@ fn open_astragal(project_path: String) -> Result<String, String> {
         .map_err(|e| format!("Failed to launch Astragal: {}", e))
 }
 
+// Dagscape の CLI は LaunchServices (`open -n`) で新しいプロセスを起動してすぐ終わるので、
+// 終了ステータスを待って失敗を画面に返す。待つ間 UI を止めないよう spawn_blocking に逃がす。
+#[tauri::command]
+async fn open_dagscape(project_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        println!("Opening Dagscape for project: {}", project_path);
+        if !std::path::Path::new(&project_path).join(".git").exists() {
+            return Err(format!("Not a git repository: {}", project_path));
+        }
+        // `dagscape` コマンドは PATH へのインストールが任意 (メニューから入れる)。
+        // 無い時に .app 内のバイナリを直接起動すると、Dagscape は `--` を解釈せず
+        // パスを捨てるうえ、このアプリの子プロセスになるので、CLI と同じく open で起動する。
+        let cli = "/usr/local/bin/dagscape";
+        let output = if std::path::Path::new(cli).exists() {
+            // `--` を挟み、`-` で始まるディレクトリ名をオプションと解釈させない
+            Command::new(cli).arg("--").arg(&project_path).output()
+        } else {
+            Command::new("/usr/bin/open")
+                .args(["-n", "-a", "Dagscape", "--args"])
+                .arg(&project_path)
+                .output()
+        }
+        .map_err(|e| format!("Failed to launch Dagscape: {}", e))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Failed to launch Dagscape: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok("Dagscape opened".to_string())
+    })
+    .await
+    .map_err(|e| format!("Failed to launch Dagscape: {}", e))?
+}
+
 #[tauri::command]
 fn open_beckwell(project_path: String) -> Result<String, String> {
     println!("Opening Beckwell for project: {}", project_path);
@@ -873,6 +908,7 @@ pub fn run() {
             get_projects,
             open_vscode,
             open_astragal,
+            open_dagscape,
             open_beckwell,
             open_claude_desktop,
             open_codex,
