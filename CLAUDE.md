@@ -51,7 +51,7 @@ margin_percent: 10
 ### 主要機能
 
 - **プロジェクト検索**: インクリメンタル検索でプロジェクトを素早く絞り込み
-- **アプリケーション起動**: Orca / VSCode / Beckwell / Claude Desktop / ChatGPT (Codex) / Astragal を選択プロジェクトで起動
+- **アプリケーション起動**: Orca / VSCode / Beckwell / Claude Desktop / ChatGPT (Codex) / Astragal / Dagscape を選択プロジェクトで起動
 - **GitHub 連携**: プロジェクトの GitHub ページ・PR ページを開く
 - **キーボード操作**: 全機能をキーボードショートカットで実行可能
 
@@ -61,7 +61,7 @@ margin_percent: 10
 - `Enter`: Orca で開く (git リポジトリでなければ VSCode)
 - `Shift+Enter`: VSCode で開く
 - `Option+Enter`: Beckwell で開く
-- `Ctrl+O`: Orca / `Ctrl+V`: VSCode / `Ctrl+B`: Beckwell / `Ctrl+A`: Astragal
+- `Ctrl+O`: Orca / `Ctrl+V`: VSCode / `Ctrl+B`: Beckwell / `Ctrl+A`: Astragal / `Ctrl+D`: Dagscape
 - `Ctrl+C`: Claude Desktop / `Ctrl+G`: ChatGPT (Codex)
 - `Ctrl+H`: GitHub ページ / `Ctrl+R`: GitHub Pull Requests ページ
 - `Esc`: アプリを隠す
@@ -85,6 +85,7 @@ margin_percent: 10
 - `open_claude_desktop`: `claude://code/new?folder=<dir>` を開く
 - `open_codex`: `codex://threads/new?path=<dir>` を開く (ChatGPT.app が codex:// を持つ)
 - `open_astragal`: `astragal --working-directory <dir>` で新しいタブを開く
+- `open_dagscape`: `dagscape <dir>` でそのリポジトリの新しいウインドウを開く (git リポジトリのみ。`dagscape` コマンドが無ければ `open -n -a Dagscape --args <dir>`)
 - `open_github`: GitHub プロジェクトページを開く
 - `open_github_prs`: GitHub Pull Requests ページを開く
 
@@ -175,6 +176,13 @@ dock クリックや single-instance 起動で再表示する常駐型。その�
 Tauri の API はモニターごとに違う scale を掛けた値を返すうえ、tauri-runtime-wry 2.10 以前の macOS の `work_area` は y がメニューバーの分ずれているため。
 移動も `NSWindow::setFrame:display:` で同期的に行う。Tauri の `set_position` は非同期で、直後の `show` / `unminimize` が元の位置で先に効くため。
 `NSScreen` はメインスレッドでしか使えないので、`show_main_window` はメインスレッドから呼ぶ (single-instance のコールバックは `run_on_main_thread` で移している)。
+
+### 機能ボタンのツールチップは自前で出す
+
+行の機能ボタンには `title` ではなく `data-tooltip` を付ける。ネイティブの `title` は表示までの待ち時間があるため、
+`+page.svelte` の document の `mouseover` で `data-tooltip` を持つ要素を拾い、`position: fixed` の吹き出しを即座に出している。
+fixed にしているのは、リストのスクロール領域 (overflow) に切り取られないようにするため。
+ボタン列は行の上端から上へ少しはみ出して置くが、先頭行だけはスクロール領域に切り取られるので行の内側に置く。
 
 ### 起動時に白い画面を出さない
 

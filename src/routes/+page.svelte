@@ -164,6 +164,7 @@
     v: (project) => openVSCode(project),
     b: (project) => openBeckwell(project),
     a: (project) => openAstragal(project),
+    d: (project) => openDagscape(project),
     c: (project) => openClaudeDesktop(project),
     g: (project) => openCodex(project),
     h: (project) => openGitHub(project),
@@ -175,7 +176,7 @@
     const action = ctrlShortcuts[key];
     if (!action) return;
     event.preventDefault();
-    if (key === "o" && !project.is_git_repo) return;
+    if ((key === "o" || key === "d") && !project.is_git_repo) return;
     action(project);
   }
 
@@ -263,6 +264,7 @@
     );
   const openOrca = invokeAction("open_orca");
   const openAstragal = invokeAction("open_astragal");
+  const openDagscape = invokeAction("open_dagscape");
   const openBeckwell = invokeAction("open_beckwell");
   const openClaudeDesktop = invokeAction("open_claude_desktop");
   const openCodex = invokeAction("open_codex");
@@ -424,9 +426,68 @@
     if (autoFocusTimer !== null) clearInterval(autoFocusTimer);
     cancelFocusRetry();
   });
+
+  // ネイティブの title ツールチップは表示まで待たされるので、data-tooltip を持つ要素に自前で即表示する。
+  // リストのスクロール領域に切り取られないよう、position: fixed でページ直下に 1 つだけ置く。
+  let tooltip = $state<{ text: string; anchorX: number; anchorY: number } | null>(null);
+  let tooltipRef = $state<HTMLDivElement>();
+  let tooltipLeft = $state(0);
+  const TOOLTIP_MARGIN = 4;
+
+  function handleTooltipMouseover(event: MouseEvent) {
+    const target = (event.target as Element | null)?.closest<HTMLElement>("[data-tooltip]");
+    const text = target?.dataset.tooltip;
+    if (!target || !text) {
+      tooltip = null;
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    tooltip = { text, anchorX: rect.left + rect.width / 2, anchorY: rect.top };
+  }
+
+  function hideTooltip() {
+    tooltip = null;
+  }
+
+  // 右端のボタンでは吹き出しがウインドウからはみ出すので、本体だけ内側へずらし、ツノはボタンを指したままにする
+  $effect(() => {
+    if (!tooltip || !tooltipRef) return;
+    const width = tooltipRef.offsetWidth;
+    const maxLeft = window.innerWidth - width - TOOLTIP_MARGIN;
+    tooltipLeft = Math.max(TOOLTIP_MARGIN, Math.min(tooltip.anchorX - width / 2, maxLeft));
+  });
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window
+  onkeydown={(e) => {
+    // 検索で一覧が描き変わると、吹き出しが指していたボタンが消えたまま残るので、キー入力で閉じる
+    hideTooltip();
+    handleKeydown(e);
+  }}
+  onblur={hideTooltip}
+/>
+<svelte:document
+  onmouseover={handleTooltipMouseover}
+  onmouseout={(e) => {
+    if (!e.relatedTarget) hideTooltip();
+  }}
+  onscrollcapture={hideTooltip}
+  onmousedown={hideTooltip}
+/>
+
+{#if tooltip}
+  <div
+    bind:this={tooltipRef}
+    data-annotate="tooltip"
+    role="tooltip"
+    class="tooltip"
+    style:left="{tooltipLeft}px"
+    style:top="{tooltip.anchorY}px"
+  >
+    {tooltip.text}
+    <span class="tooltip-arrow" style:left="{tooltip.anchorX - tooltipLeft}px"></span>
+  </div>
+{/if}
 
 <main
   class="h-screen w-full overflow-hidden bg-gray-900 text-white flex flex-col"
@@ -518,11 +579,14 @@
                 </div>
               {/if}
               <div
-                class="hover-menu absolute right-2 bottom-2 z-10 flex flex-row gap-3 text-xl"
+                class={`hover-menu absolute right-2 z-10 flex flex-row gap-3 text-xl ${
+                  // 先頭行は上にはみ出すとリストのスクロール領域に切り取られるので、行の内側に収める
+                  index === 0 ? "top-1" : "-top-2"
+                }`}
               >
                 <button
                   data-annotate="button-orca"
-                  title={project.is_git_repo
+                  data-tooltip={project.is_git_repo
                     ? "Open in Orca"
                     : "Open in Orca (not a git repository)"}
                   aria-label="Open in Orca"
@@ -559,7 +623,7 @@
                 </button>
                 <button
                   data-annotate="button-vscode"
-                  title="Open in VSCode"
+                  data-tooltip="Open in VSCode"
                   aria-label="Open in VSCode"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -571,7 +635,7 @@
                 </button>
                 <button
                   data-annotate="button-beckwell"
-                  title="Open in Beckwell"
+                  data-tooltip="Open in Beckwell"
                   aria-label="Open in Beckwell"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -583,7 +647,7 @@
                 </button>
                 <button
                   data-annotate="button-claude"
-                  title="Open in Claude Desktop"
+                  data-tooltip="Open in Claude Desktop"
                   aria-label="Open in Claude Desktop"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -598,7 +662,7 @@
                 </button>
                 <button
                   data-annotate="button-codex"
-                  title="Open in ChatGPT (Codex)"
+                  data-tooltip="Open in ChatGPT (Codex)"
                   aria-label="Open in ChatGPT (Codex)"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -613,7 +677,7 @@
                 </button>
                 <button
                   data-annotate="button-astragal"
-                  title="Open in Astragal"
+                  data-tooltip="Open in Astragal"
                   aria-label="Open in Astragal"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -624,8 +688,28 @@
                   <i class="bi bi-terminal-fill"></i>
                 </button>
                 <button
+                  data-annotate="button-dagscape"
+                  data-tooltip={project.is_git_repo
+                    ? "Open in Dagscape"
+                    : "Open in Dagscape (not a git repository)"}
+                  aria-label="Open in Dagscape"
+                  aria-disabled={!project.is_git_repo}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    if (!project.is_git_repo) return;
+                    openDagscape(project);
+                  }}
+                  class={`function-button ${
+                    project.is_git_repo
+                      ? "hover:bg-amber-400!"
+                      : "opacity-30 cursor-not-allowed"
+                  }`}
+                >
+                  <i class="bi bi-sign-merge-right"></i>
+                </button>
+                <button
                   data-annotate="button-github"
-                  title="Open GitHub page"
+                  data-tooltip="Open GitHub page"
                   aria-label="Open GitHub page"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -637,7 +721,7 @@
                 </button>
                 <button
                   data-annotate="button-github-prs"
-                  title="Open GitHub Pull Requests"
+                  data-tooltip="Open GitHub Pull Requests"
                   aria-label="Open GitHub Pull Requests"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -649,7 +733,7 @@
                 </button>
                 <button
                   data-annotate="button-copy-path"
-                  title="Copy project path"
+                  data-tooltip="Copy project path"
                   aria-label="Copy project path"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -726,6 +810,7 @@
         <span class="tip">Ctrl+V: VSCode</span>
         <span class="tip">Ctrl+B: Beckwell</span>
         <span class="tip">Ctrl+A: Astragal</span>
+        <span class="tip">Ctrl+D: Dagscape</span>
         <span class="tip">Ctrl+C: Claude</span>
         <span class="tip">Ctrl+G: ChatGPT</span>
         <span class="tip">Ctrl+H: GitHub</span>
@@ -750,6 +835,13 @@
         display: flex;
       }
     }
+  }
+  .tooltip {
+    @apply fixed z-50 pointer-events-none whitespace-nowrap rounded bg-gray-950 px-2 py-1 text-xs text-white shadow-lg;
+    transform: translateY(calc(-100% - 8px));
+  }
+  .tooltip-arrow {
+    @apply absolute top-full -translate-x-1/2 border-6 border-transparent border-t-gray-950;
   }
   .tip {
     @apply bg-gray-700 px-1 py-0.5 rounded inline-block mr-1 mb-1;
