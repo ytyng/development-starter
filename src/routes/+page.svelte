@@ -521,8 +521,11 @@
   class="h-screen w-full overflow-hidden bg-gray-900 text-white flex flex-col"
 >
   <div class="flex flex-col h-full">
-    <!-- 検索ボックス（固定） -->
-    <div class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900">
+    <!-- 検索ボックス（固定）。タイトルバーが無いので、入力欄の周りをつかんでウインドウを動かす -->
+    <div
+      data-tauri-drag-region
+      class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900"
+    >
       <input
         bind:this={searchInputRef}
         bind:value={searchQuery}

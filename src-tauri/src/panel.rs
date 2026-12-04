@@ -19,6 +19,8 @@ const COLLECTION_BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 8);
 /// メニューバーの 1 つ上 (`NSMainMenuWindowLevel + 1`)。Dock とフルスクリーンのウインドウより手前
 const LEVEL: isize = 25;
 
+/// 角の丸みの半径 (point)。タイトルバーの無いウインドウは角が四角いので、中身を丸く切り抜く
+const CORNER_RADIUS: f64 = 12.0;
 /// macOS 27 がアプリ内に出す Siri の入力ウインドウ (入力欄の横に Siri のマークが出る) のクラス名の一部。
 /// これがキーウインドウの間は、パネルが自分をキーウインドウだと答えていてもキー入力はすべてそちらへ行く
 const SIRI_INPUT_WINDOW: &str = "CampoLightweightUIHost";
@@ -74,8 +76,35 @@ pub unsafe fn convert(ns_window: *mut c_void) -> bool {
         let _: () = msg_send![window, setLevel: LEVEL];
         // パネルは既定ではアプリが非アクティブになると隠れる。このアプリはアクティブにならないので、出した直後に消えてしまう
         let _: () = msg_send![window, setHidesOnDeactivate: false];
+        round_corners(window);
     }
     true
+}
+/// ウインドウの角を丸くする。ウインドウ自体は透明にして、中身のビューを角の丸いレイヤーで切り抜く。
+/// 影は中身の形から作られるので、丸い角に沿う
+///
+/// # Safety
+///
+/// `window` は生きている NSWindow で、メインスレッドから呼ぶこと。
+unsafe fn round_corners(window: *mut AnyObject) {
+    // SAFETY: NSWindow / NSView / CALayer のプロパティを設定するだけ
+    unsafe {
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![window, setOpaque: false];
+        let _: () = msg_send![window, setBackgroundColor: clear];
+        let content: *mut AnyObject = msg_send![window, contentView];
+        if content.is_null() {
+            return;
+        }
+        let _: () = msg_send![content, setWantsLayer: true];
+        let layer: *mut AnyObject = msg_send![content, layer];
+        if layer.is_null() {
+            return;
+        }
+        let _: () = msg_send![layer, setCornerRadius: CORNER_RADIUS];
+        let _: () = msg_send![layer, setMasksToBounds: true];
+        let _: () = msg_send![window, setHasShadow: true];
+    }
 }
 
 /// パネルを表示して、キー入力の宛先にする。アプリはアクティブにしない。
@@ -94,6 +123,8 @@ pub unsafe fn show(ns_window: *mut c_void) {
             let _: () = msg_send![app, unhideWithoutActivation];
         }
         let _: () = msg_send![window, orderFrontRegardless];
+        // 透明なウインドウの影は表示時の中身から作られる。作り直さないと四角い影や影の無い状態が残る
+        let _: () = msg_send![window, invalidateShadow];
         hide_siri_input_windows();
         let _: () = msg_send![window, makeKeyWindow];
         // キーウインドウでも first responder が WebView でなければ、キー入力はページに届かない
