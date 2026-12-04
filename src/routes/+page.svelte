@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { hide } from "@tauri-apps/api/app";
+  import { listen } from "@tauri-apps/api/event";
   import { onMount, onDestroy } from "svelte";
 
   interface ProjectItem {
@@ -208,10 +208,16 @@
     snackbarMessage = null;
   }
 
+  // ユーザーが閉じた時と時間切れの時。失敗を見せるために残していたウインドウを片付ける
+  function dismissSnackbar() {
+    hideSnackbar();
+    hideIfUnfocusedAndIdle();
+  }
+
   function showSnackbar(message: string) {
     hideSnackbar();
     snackbarMessage = message;
-    snackbarTimer = setTimeout(hideSnackbar, SNACKBAR_DURATION_MS);
+    snackbarTimer = setTimeout(dismissSnackbar, SNACKBAR_DURATION_MS);
   }
 
   // プロジェクトに対するアクションを 1 つ実行し、成功したらウインドウを隠す。
@@ -231,6 +237,7 @@
     const endFeedback = () => {
       if (isLatest()) {
         runningActionPath = null;
+        hideIfUnfocusedAndIdle();
       }
     };
     // 外部プロセスが応答しないと invoke が返らず、行が操作不能のまま残るため時間で解除する
@@ -306,23 +313,40 @@
     // 隠れている間はタイマーが間引かれ、再表示した時に古いエラーが残って見えるため先に消す
     hideSnackbar();
     try {
-      console.log("hideApp called"); // デバッグ用
-      // まず window.hide() を試す
-      await getCurrentWindow().hide();
-      console.log("Window hide completed"); // デバッグ用
-
-      // macOS では app.hide() も試す
-      await hide();
-      console.log("App hide completed"); // デバッグ用
+      await invoke("hide_window", { onlyIfUnfocused: false });
     } catch (error) {
       console.error("Failed to hide app:", error);
     }
+  }
+
+  // フォーカスを失ったら隠す。ウインドウはすべての Space で他のアプリより手前に出るので、
+  // 出したままだと使っていない間も他のアプリの上に残る。
+  // アクションの実行中と失敗の表示中は、結果を見せるために隠さない。それらが終わった時にもう一度呼ぶ
+  async function hideIfUnfocusedAndIdle() {
+    if (runningActionPath !== null || snackbarMessage !== null) return;
+    try {
+      await invoke("hide_window", { onlyIfUnfocused: true });
+    } catch (error) {
+      console.error("Failed to hide app:", error);
+    }
+  }
+
+  // ホットキーやトレイなど、この画面の外から隠された時も次の表示に前の状態を残さない。
+  // 実行中のアクションは画面から切り離す。そのままにすると、出し直した後に完了した時、
+  // 出し直したウインドウを隠したり、前の表示での失敗を出したりする
+  function resetAfterHidden() {
+    actionSequence++;
+    runningActionPath = null;
+    hideSnackbar();
+    hideTooltip();
+    clearSearch();
   }
 
   let searchInputRef = $state<HTMLInputElement>();
   let listContainerRef = $state<HTMLDivElement>();
   // ウインドウフォーカス監視の解除関数
   let unlistenFocus: (() => void) | null = null;
+  let unlistenHidden: (() => void) | null = null;
   let lastNavigationAt = 0;
   let autoFocusTimer: ReturnType<typeof setInterval> | null = null;
   const AUTO_FOCUS_INTERVAL_MS = 5000;
@@ -397,11 +421,14 @@
           if (focused) {
             loadOpenPaths();
             focusSearchInputWithRetry();
+          } else {
+            hideIfUnfocusedAndIdle();
           }
         },
       );
+      unlistenHidden = await listen("main-window-hidden", resetAfterHidden);
     } catch (e) {
-      console.error("Failed to listen window focus:", e);
+      console.error("Failed to listen window events:", e);
     }
     try {
       appData = await invoke<AppData>("get_projects");
@@ -422,6 +449,7 @@
 
   onDestroy(() => {
     unlistenFocus?.();
+    unlistenHidden?.();
     window.removeEventListener("focus", focusSearchInputWithRetry);
     if (autoFocusTimer !== null) clearInterval(autoFocusTimer);
     cancelFocusRetry();
@@ -794,7 +822,7 @@
               data-annotate="button-snackbar-close"
               aria-label="Close"
               class="flex-shrink-0 cursor-pointer"
-              onclick={hideSnackbar}
+              onclick={dismissSnackbar}
             >
               <i class="bi bi-x-lg"></i>
             </button>
@@ -815,7 +843,7 @@
         <span class="tip">Ctrl+G: ChatGPT</span>
         <span class="tip">Ctrl+H: GitHub</span>
         <span class="tip">Ctrl+R: Pull Requests</span>
-        <span class="tip">Esc Quit</span>
+        <span class="tip">Esc: Hide</span>
       </div>
     </div>
   </div>

@@ -4,6 +4,7 @@
 ## 概要
 
 ${HOME}/workspace 内のプロジェクトを素早く開くためのランチャー Tauri アプリケーション。VSCode や iTerm での開発環境起動、GitHub ページアクセスをキーボードショートカットで高速実行可能。
+メニューバー (トレイ) に常駐し、Dock には出ない。ウインドウはホットキー・トレイ・もう一度起動する、のどれでも表示できる。
 
 ## フレームワーク・技術スタック
 
@@ -20,13 +21,20 @@ development-starter/
 ├── src/                    # Svelte フロントエンド
 │   ├── routes/
 │   │   ├── +page.svelte   # メインページ
+│   │   ├── settings/+page.svelte # 設定ウインドウ
 │   │   ├── Help.svelte    # ヘルプコンポーネント
 │   │   └── TextCard.svelte # テキストカードコンポーネント
 │   └── app.html
 ├── src-tauri/              # Tauri バックエンド
 │   ├── src/
 │   │   ├── lib.rs         # メインロジック
+│   │   ├── panel.rs       # メインウインドウを NSPanel にする (macOS)
+│   │   ├── showing.rs     # 表示中のキー入力の見張りの判定
+│   │   ├── settings.rs    # 設定ファイルの読み書き
+│   │   ├── hotkey.rs      # ホットキーの文字列の読み書き
+│   │   ├── placement.rs   # ウインドウを置く位置の計算
 │   │   └── main.rs        # エントリーポイント
+│   ├── Info.plist         # LSUIElement (Dock に出さない)
 │   └── Cargo.toml         # Rust 依存関係
 ├── tests/                  # テストスクリプト
 └── build/                  # ビルド出力
@@ -48,12 +56,21 @@ margin_percent: 10
 
 1024x1024 基準画像から sips でリサイズして各サイズを生成し、iconutil で .icns ファイルを作成。
 
+トレイのアイコンは `src-tauri/icons/tray-template.svg` (アプリアイコンと同じ `< >`) から作る。黒と透明だけのテンプレート画像。
+
+```bash
+rsvg-convert -w 44 -h 44 src-tauri/icons/tray-template.svg -o src-tauri/icons/tray-template.png
+```
+
 ### 主要機能
 
 - **プロジェクト検索**: インクリメンタル検索でプロジェクトを素早く絞り込み
 - **アプリケーション起動**: Orca / VSCode / Beckwell / Claude Desktop / ChatGPT (Codex) / Astragal / Dagscape を選択プロジェクトで起動
 - **GitHub 連携**: プロジェクトの GitHub ページ・PR ページを開く
 - **キーボード操作**: 全機能をキーボードショートカットで実行可能
+- **常駐**: メニューバー (トレイ) に常駐する。トレイのメニューは Show / Settings… / Quit
+- **ホットキー**: どのアプリからでもウインドウを出し入れできる (既定は `Ctrl+Option+Space`)
+- **設定**: ホットキー / 起動時にウインドウを表示するか / ログイン時に起動するか
 
 #### キーボードショートカット
 
@@ -64,7 +81,7 @@ margin_percent: 10
 - `Ctrl+O`: Orca / `Ctrl+V`: VSCode / `Ctrl+B`: Beckwell / `Ctrl+A`: Astragal / `Ctrl+D`: Dagscape
 - `Ctrl+C`: Claude Desktop / `Ctrl+G`: ChatGPT (Codex)
 - `Ctrl+H`: GitHub ページ / `Ctrl+R`: GitHub Pull Requests ページ
-- `Esc`: アプリを隠す
+- `Esc`: ウインドウを隠す
 
 #### アクション実行時の挙動
 
@@ -75,6 +92,45 @@ margin_percent: 10
 - 失敗したらウインドウを隠さず、行の表示をすぐに戻し、失敗理由を画面下部のスナックバーに 8 秒間表示する
 - 10 秒経っても終わらなければ、行の表示を戻して他のアクションを受け付ける (処理は継続し、後から成功すればウインドウを隠す)
 - 10 秒を超えたアクションは、その後に別のアクションが始まっていたら、完了しても画面に何もしない
+- 実行中にウインドウが隠された時 (Esc / ホットキー) も、そのアクションは完了しても画面に何もしない (出し直したウインドウを隠したり、前の表示での失敗を出したりしないため)
+
+#### ウインドウの表示と非表示
+
+- 表示する方法: ホットキー / トレイの Show / アプリをもう一度起動する (バイナリの直接起動でも `open -a` でも)
+- ホットキーは表示と非表示を切り替える。表示中でもキー入力を受け取っていなければ、隠さずに受け取り直す
+- フォーカスを失ったら隠す。ただしアクションの実行中と失敗のスナックバーの表示中は隠さず、それが終わった時にフォーカスが無ければ隠す
+- 隠した時は、検索・スナックバーを片付ける
+
+#### 設定
+
+設定は別の通常のウインドウで、トレイのメニューの Settings… から開く。チェックボックスの 2 項目はその場で、ホットキーは Apply を押した時に反映・保存する。
+
+| 項目 | 既定 | 内容 |
+|---|---|---|
+| Hotkey | `Ctrl+Option+Space` | ウインドウを出し入れするホットキー。修飾キーをチェックボックスで、キーをリストで選び、Apply で反映する。キーに No hotkey を選ぶと解除 |
+| Show the main window on launch | ON | OFF なら、起動してもウインドウを出さずトレイだけに出る |
+| Launch at login | OFF | ログイン時に起動する (LaunchAgent) |
+
+- 他のランチャーや CLI から呼び出す使い方: Show on launch = ON / Launch at login = OFF / Hotkey = 解除
+- ホットキーで呼び出す使い方: Show on launch = OFF / Launch at login = ON / Hotkey = 設定する
+
+Hotkey と Show on launch は `~/Library/Application Support/<identifier>/settings.json` に保存する。Launch at login は OS 側 (`~/Library/LaunchAgents/<アプリ名>.plist`) が正で、ファイルには持たない。
+
+```json
+{
+  "hotkey": "ctrl+alt+space",
+  "show_window_on_launch": true
+}
+```
+
+`hotkey` のキーが無ければ既定のホットキーになり、`null` なら登録しない。
+保存は一時ファイル (`settings.json.tmp`) に書いてから置き換える。
+
+ホットキーにできる組み合わせ (普通の文字入力で押す組み合わせは断る):
+
+- Ctrl か Cmd を含むもの
+- Option だけ (Shift 付きも含む) なら、文字を入力しないキー (Space・矢印・Enter など)。macOS では `Option+N` などが文字の入力になるので、文字・数字・記号のキー (テンキーを含む) は断る
+- F キーは修飾キー無しでもよい
 
 ### Tauri コマンド
 
@@ -88,6 +144,10 @@ margin_percent: 10
 - `open_dagscape`: `dagscape <dir>` でそのリポジトリの新しいウインドウを開く (git リポジトリのみ。`dagscape` コマンドが無ければ `open -n -a Dagscape --args <dir>`)
 - `open_github`: GitHub プロジェクトページを開く
 - `open_github_prs`: GitHub Pull Requests ページを開く
+- `hide_window`: メインウインドウを隠す (`only_if_unfocused` なら、今フォーカスが無い時だけ)
+- `get_settings`: 設定ウインドウに出す今の設定を返す。以下の設定を変えるコマンドも同じものを返す
+- `set_hotkey`: ホットキーを変える (選んだ修飾キーとキーを渡す。`null` で解除)。OS に登録できなければ保存せず、前のホットキーへ戻してエラーを返す
+- `set_show_window_on_launch` / `set_launch_at_login`: それぞれの設定を変える
 
 ## 依存関係
 
@@ -95,11 +155,18 @@ margin_percent: 10
 
 ```toml
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "=2.3.1"
+tauri-plugin-autostart = "=2.5.1"
 ```
+
+`tauri-plugin-global-shortcut` と `tauri-plugin-autostart` は、tauri 2.8 で使える最後の版に固定している。
+これより新しい版は tauri 2.10 以降を要求し、cargo が tauri 2.10 を選ぶと `tauri-runtime` と `tauri-runtime-wry` が
+コンパイルできない組み合わせに解決される。版を上げる時は tauri 本体を 2.12 以降 (依存を `~` で固定している) へ一緒に上げる。
 
 ### Node.js (package.json)
 
@@ -150,6 +217,9 @@ Keychain に notarytool のプロファイル `cyberneura-notary` が必要。`S
 ウインドウが固まる。ブロッキング処理を含むコマンドは `async fn` にした上で
 `tauri::async_runtime::spawn_blocking` で専用スレッドに逃がすこと。
 
+設定のコマンド (`set_hotkey` など) は例外で、同期コマンドのままにしている。保存するのは小さいローカルファイルで、
+別スレッドへ逃がすと、メインスレッドで読み書きしているホットキーの登録状態 (`HotkeyState`) と競合する。
+
 ### GUI 起動時の PATH には Homebrew が無い
 
 Finder / Dock から起動した bundle アプリの PATH は `/usr/bin:/bin:/usr/sbin:/sbin` 程度で、
@@ -159,13 +229,76 @@ Finder / Dock から起動した bundle アプリの PATH は `/usr/bin:/bin:/us
 
 ### このアプリは close で終了せず hide される常駐型
 
-メインウインドウの `CloseRequested` を `prevent_close` してアプリを `hide` し、
-dock クリックや single-instance 起動で再表示する常駐型。そのため Svelte の
+メインウインドウの `CloseRequested` を `prevent_close` して `hide_main_window` で隠し、
+ホットキー・トレイ・single-instance 起動・`RunEvent::Reopen` (起動中に `open -a` や Finder で開かれた時) で
+再表示する常駐型。終了はトレイの Quit。そのため Svelte の
 `onMount` は初回しか走らない。再表示のたびに更新したい状態 (例: 起動中プロジェクトの
 ハイライト) は `getCurrentWindow().onFocusChanged` でフォーカス取得時に取り直すこと。
 
 ウインドウが隠れている間、WebKit は `setTimeout` を大きく間引く (10 秒のタイマーが
 約 29 秒後に発火した)。時間で消す表示 (スナックバーなど) は、隠す時点で明示的に消すこと。
+
+### メインウインドウは nonactivating の NSPanel
+
+通常のウインドウは、キー入力を受け取るためにアプリをアクティブにする必要があり、他のアプリがフルスクリーンだと Space が切り替わる。
+そこで起動時に `panel::convert` で、Tauri が作った NSWindow のクラスを NSPanel のサブクラスへ差し替える (Tauri は NSPanel を作れない)。
+nonactivating のパネルはアプリをアクティブにせずにキー入力を受け取れ、フルスクリーンのアプリの上にも出る。隠せばキー入力は前のアプリへ戻る。
+
+- 表示は `panel::show` (`orderFrontRegardless` + `makeKeyWindow` + WKWebView を first responder にする)、非表示は `panel::hide` (`orderOut`)。
+  Tauri の `show` / `set_focus` / `hide` は使わない (`set_focus` はアプリをアクティブにする)
+- Finder や `open -a` から開かれた時はアプリ自体がアクティブになっている。その時だけ、隠す時に `NSApp hide:` で前のアプリへ返し、
+  次に表示する時に `unhideWithoutActivation` で戻す。設定ウインドウが開いている間は、一緒に隠れてしまうのでアプリごとは隠さない
+- 差し替えると tao の TaoWindow のメソッドとデータ (`focusable`) は使われなくなる。Tauri の `set_focusable` は
+  このデータを名前で引くので、差し替えた後に呼ぶと落ちる。メインウインドウには呼ばないこと
+- NSPanel と NSWindow のインスタンスサイズが違う OS では差し替えない (`AppState.is_panel` が false)。その時は通常のウインドウとして
+  `show` + `set_focus` / `hide` + `app.hide` で動く
+- すべての Space で他のアプリより手前 (level 25) に出るので、フォーカスを失ったら隠す。隠すかどうかはフロントエンドが決める
+  (`hideIfUnfocusedAndIdle`)。フォーカスを失った通知は遅れて届くことがあるので、`hide_window` は呼ばれた時点でフォーカスが無いことを確かめる
+- 表示・非表示・ホットキーの登録は AppKit を使うのでメインスレッドで行う (`on_main_thread`)
+
+### 表示中はキー入力がページに届く状態を保つ
+
+`keep_keyboard` が表示ごとにスレッドを 1 つ動かす。どの表示の見張りかは `Showing` の番号で区別し、隠した後や出し直した後は何もしない。
+何をするかは `showing::watch_step` (純粋関数) が決める。
+
+- 表示の直後 (80ms 間隔で 5 回): パネルがキーウインドウなのに WebView が first responder でなければ、`panel::show` をやり直す。
+  その状態ではキー入力がすべて捨てられる
+- その後 (250ms 間隔): Siri の入力ウインドウ (`NSCampoLightweightUIHostWindow`) を見張り、出ていたら隠す。
+  macOS 27 はこれをアプリ内に出すことがあり、出ている間はパネルが自分をキーウインドウだと答えていてもキー入力をすべて奪う
+- パネルがキーウインドウでない時は、キー入力を取らない (Siri の入力ウインドウは隠すだけ)。ユーザーが他のアプリへ移った後かもしれず、
+  取ればそのアプリから奪うことになる。フォーカスを失った通知より先に見張りが動くことがあるので、通知で見張りを止めるだけでは防げない。
+  表示した時にキーウインドウになれなかった場合も取り直さない (ホットキーをもう一度押すか、ウインドウをクリックすれば使える)
+- フォーカスを失ったら (`Focused(false)`) 見張りを止める
+
+### Dock に出さない
+
+bundle は `src-tauri/Info.plist` の `LSUIElement` で、起動時から Dock とアプリの切り替えに出ない (Tauri が自動でマージする)。
+dev 実行には Info.plist が無いので、`setup` で `ActivationPolicy::Accessory` も設定している。
+
+### 設定ウインドウ
+
+設定ウインドウ (label `settings`、ルート `/settings`) は通常のウインドウで、トレイの Settings… で開く (`show_settings_window`)。
+最初に開く時に作り、閉じる時は `CloseRequested` を `prevent_close` して隠し、次に開く時に使い回す。開くたびに作って破棄すると、
+閉じたウインドウの実体が残り続けた。ページは残るので、開き直した時は `settings-shown` イベントで今の設定を読み直させる。
+
+- 開く時は `set_focus` でアプリをアクティブにして前面に出す。開いている間も Dock には出さない。開いている間だけ Dock に出す
+  (`ActivationPolicy` を `Regular` に切り替える) と、閉じた後も Dock の「最近使ったアプリ」に残ることがある。
+  他のウインドウの後ろへ回った時は、もう一度トレイの Settings… を選べば前面に出る
+- 閉じる時は、ウインドウを隠した後にアプリごと隠して (`app.hide`)、キー入力を前のアプリへ返す
+- 開く時にメインウインドウを隠す。メインウインドウは他のウインドウより手前に出るので、出したままだと設定ウインドウに被さる
+
+### ホットキー
+
+ホットキーは設定ウインドウで選ぶ (修飾キーのチェックボックス + キーのリスト + Apply)。キーを押して記録する方式にはしない。
+フォーカスのある間に押したキーを何でも拾うので、意図しない組み合わせが登録される。
+選ぶたびに反映すると途中の組み合わせが登録されるので、Apply を押した時だけ `set_hotkey` を呼ぶ。
+
+選んだ組み合わせは `hotkey::to_text` で `ctrl+alt+space` 形式の文字列にして保存し、表示する時は `hotkey::combination` で戻す。
+キーのリスト (`src/routes/settings/+page.svelte` の `KEYS`) の value は、`hotkey::combination` が返すキーの名前と同じにすること。
+
+`tauri-plugin-global-shortcut` は、自分のロックを持ったままホットキーのハンドラーを呼び、登録・解除でも同じロックを取る。
+ハンドラーはメインスレッドで呼ばれ、`on_main_thread` はその場で実行するので、ハンドラーから呼ばれる処理
+(`toggle_main_window` とその先の表示・非表示) の中でホットキーを登録・解除すると固まる。そこでは `apply_hotkey` などを呼ばないこと。
 
 ### ウインドウはマウスカーソルのあるモニターに出す
 
@@ -174,7 +307,7 @@ dock クリックや single-instance 起動で再表示する常駐型。その�
 同じモニターに属していれば、ユーザーが置いた位置を保つ。ネイティブのフルスクリーン中は動かさない。
 モニターとカーソルは Tauri の API ではなく AppKit (`NSScreen` / `NSEvent::mouseLocation`) から point で読み、`placement::place` で計算する。
 Tauri の API はモニターごとに違う scale を掛けた値を返すうえ、tauri-runtime-wry 2.10 以前の macOS の `work_area` は y がメニューバーの分ずれているため。
-移動も `NSWindow::setFrame:display:` で同期的に行う。Tauri の `set_position` は非同期で、直後の `show` / `unminimize` が元の位置で先に効くため。
+移動も `NSWindow::setFrame:display:` で同期的に行う。Tauri の `set_position` は非同期で、直後の表示 / `unminimize` が元の位置で先に効くため。
 `NSScreen` はメインスレッドでしか使えないので、`show_main_window` はメインスレッドから呼ぶ (single-instance のコールバックは `run_on_main_thread` で移している)。
 
 ### 機能ボタンのツールチップは自前で出す
@@ -187,7 +320,8 @@ fixed にしているのは、リストのスクロール領域 (overflow) に�
 ### 起動時に白い画面を出さない
 
 メインウインドウは `tauri.conf.json` で `visible: false` / `backgroundColor` / `theme: Dark` にして作り、
-Rust の `on_page_load` で初回の読み込み完了後に `show` する (5 秒経っても表示できていなければ、もう一度表示を試みる)。
+Rust の `on_page_load` で初回の読み込み完了後に表示する (5 秒経っても表示できていなければ、もう一度表示を試みる)。
+設定の Show the main window on launch が OFF なら、どちらも表示しない。
 `app.html` の `<html>` / `<body>` にもインラインで背景色を書き、Tailwind の CSS が読み込まれる前から暗くする。
 
 ## コーディングルール
