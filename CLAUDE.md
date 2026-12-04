@@ -205,7 +205,31 @@ Keychain に notarytool のプロファイル `cyberneura-notary` が必要。`S
 
 ### テスト
 
-現在はテストスクリプトは削除済み。手動テストでアプリケーション動作確認を実施。
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
+npm run check
+```
+
+Rust の単体テストは、設定ファイルの読み書き・ホットキーの文字列・表示中の見張りの判定・ウインドウを置く位置を対象にしている。
+画面の動作は実機で確認する。
+
+### 実機での検証
+
+インストール済みのアプリと並べて動かす時は、identifier と productName を変えた debug の .app を作る。
+設定ファイル・LaunchAgent・single-instance がインストール済みのアプリと別になり、dev サーバーも要らない。
+
+```bash
+npx tauri build --debug --bundles app --config '{"identifier":"com.ytyng.development-starter.devtest","productName":"development-starter-devtest"}'
+# → src-tauri/target/debug/bundle/macos/development-starter-devtest.app
+# 設定は ~/Library/Application Support/com.ytyng.development-starter.devtest/settings.json
+```
+
+- 起動する前に `settings.json` を作り、`hotkey` を他と重ならない組み合わせ (例: `ctrl+alt+shift+f11`) に、`show_window_on_launch` を `false` にしておく。
+  既定の `Ctrl+Option+Space` は、他のランチャーに登録してあるホットキーと重なることがある
+- ウインドウの状態は `CGWindowListCopyWindowInfo` で読める。メインウインドウは layer 25、設定ウインドウは layer 0
+- 人が作業している画面では、キー入力を合成して送らない。`osascript` の `keystroke` / `key code` は最前面のアプリに届くので、
+  検証用のウインドウが隠れた後は作業中のアプリに入力される。操作はアクセシビリティ経由 (ボタン・メニューのクリック) で行い、
+  送るキーは検証用のホットキーだけにする
 
 ## 技術的な注意点
 
