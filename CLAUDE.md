@@ -281,6 +281,8 @@ nonactivating のパネルはアプリをアクティブにせずにキー入力
 - 表示・非表示・ホットキーの登録は AppKit を使うのでメインスレッドで行う (`on_main_thread`)
 - タイトルバーと traffic light は出さない (`tauri.conf.json` の `decorations: false`)。ウインドウは検索欄の周り
   (`data-tauri-drag-region`) をつかんで動かす。これには capability の `core:window:allow-start-dragging` が要る
+- タイトルバーの無いウインドウは角が四角いので、`panel::convert` でウインドウを透明にし、中身のビューを角の丸いレイヤーで切り抜く。
+  影は中身の形から作られるので、表示のたびに `invalidateShadow` で作り直す
 
 ### 表示中はキー入力がページに届く状態を保つ
 
