@@ -6,11 +6,23 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 mod config;
+mod hotkey;
+#[cfg(target_os = "macos")]
+mod panel;
+mod placement;
+mod settings;
+mod showing;
 use config::DirectoryConfig;
+use settings::Settings;
+use showing::Showing;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProjectItem {
@@ -30,6 +42,20 @@ pub struct AppState {
     pub data: Mutex<Option<AppData>>,
     pub last_scan_time: Mutex<Option<SystemTime>>,
     pub scan_mutex: Mutex<()>, // スキャン処理の排他制御用
+    pub settings: Mutex<Settings>,
+    pub settings_path: PathBuf,
+    pub hotkey: Mutex<HotkeyState>,
+    // メインウインドウをパネルにできたか。できなかった時は通常のウインドウとして表示・非表示する
+    pub is_panel: AtomicBool,
+    pub showing: Mutex<Showing>,
+}
+
+#[derive(Default)]
+pub struct HotkeyState {
+    // OS に登録できているホットキー
+    registered: Option<Shortcut>,
+    // 設定のホットキーを登録できなかった理由
+    problem: Option<String>,
 }
 
 // 30秒経過チェック関数
@@ -48,23 +74,491 @@ fn is_scan_needed(last_scan_time: &Mutex<Option<SystemTime>>) -> bool {
 
 // バックグラウンドでのスキャン更新を実行する関数
 // 起動直後の白い画面を見せないため、メインウインドウは非表示で作り、初回のページ読み込み完了後に表示する。
-// 先に single-instance / dock Reopen で表示された後は、自動表示で閉じたウインドウを出し直さない。
+// 先に single-instance / Reopen / ホットキー / トレイで表示された後は、自動表示で閉じたウインドウを出し直さない。
 static MAIN_WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
 
-fn show_main_window<R: Runtime, M: Manager<R>>(manager: &M) {
-    if let Some(window) = manager.get_webview_window("main") {
-        let _ = window.unminimize();
-        if window.show().is_ok() {
-            MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
-        }
-        let _ = window.set_focus();
+// マウスカーソルのあるモニターへウインドウを移す。
+// モニターとカーソルは Tauri の API ではなく AppKit から point で読む。Tauri の API はモニターごとに違う scale を
+// 掛けた値を返すうえ、tauri-runtime-wry 2.10 以前の macOS の work_area は y がメニューバーの分ずれている。
+// 移動も NSWindow を直接操作する。Tauri の set_position はメインキューに非同期で積まれるため、直後の show が先に
+// 効き、元の位置で一瞬表示されてしまう。最小化の解除も元の位置から始まるので、unminimize より先に呼ぶこと。
+// AppKit はメインスレッド専用なので、メインスレッドから呼ぶこと (それ以外では何もしない)
+#[cfg(target_os = "macos")]
+fn move_to_cursor_monitor<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSScreen, NSWindow, NSWindowStyleMask};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let screens = NSScreen::screens(mtm);
+    let Some(primary_height) = screens
+        .firstObject()
+        .map(|screen| screen.frame().size.height)
+    else {
+        return;
+    };
+    let flip = |rect: NSRect| {
+        placement::Rect::from_appkit(
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+            primary_height,
+        )
+    };
+    let monitors: Vec<placement::Monitor> = screens
+        .iter()
+        .map(|screen| placement::Monitor {
+            bounds: flip(screen.frame()),
+            work_area: flip(screen.visibleFrame()),
+        })
+        .collect();
+    // SAFETY: 引数を取らず NSPoint を返すだけのクラスメソッド
+    let mouse = unsafe { NSEvent::mouseLocation() };
+    let cursor = (mouse.x, primary_height - mouse.y);
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: Tauri が返す NSWindow のポインタは autorelease 済みで、現在の autorelease pool の間は有効。
+    // メインスレッドで、この関数の中だけで使い終える
+    let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
+    // ネイティブのフルスクリーンはその画面の Space に属しているので、位置を変えても他の画面へは移らない
+    if ns_window
+        .styleMask()
+        .contains(NSWindowStyleMask::FullScreen)
+    {
+        return;
+    }
+    let current = flip(ns_window.frame());
+    if let Some(frame) = placement::place(&monitors, cursor, current) {
+        let origin = NSPoint::new(frame.x, primary_height - (frame.y + frame.height));
+        ns_window.setFrame_display(
+            NSRect::new(origin, NSSize::new(frame.width, frame.height)),
+            true,
+        );
     }
 }
 
-fn show_main_window_initially<R: Runtime, M: Manager<R>>(manager: &M) {
-    if !MAIN_WINDOW_SHOWN.load(Ordering::SeqCst) {
-        show_main_window(manager);
+#[cfg(not(target_os = "macos"))]
+fn move_to_cursor_monitor<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
+
+fn on_main_thread(app: &AppHandle, task: impl FnOnce(&AppHandle) + Send + 'static) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || task(&handle));
+}
+
+// メインウインドウを表示して、キー入力を受け取る。AppKit を使うので、メインスレッドから呼ぶこと
+fn show_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    move_to_cursor_monitor(&window);
+    let _ = window.unminimize();
+    if present(app, &window) {
+        MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
     }
+}
+
+fn present(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "macos")]
+    if app.state::<AppState>().is_panel.load(Ordering::SeqCst) {
+        let Ok(ns_window) = window.ns_window() else {
+            return false;
+        };
+        // SAFETY: このウインドウは起動時にパネルにしてあり、アプリの終了まで閉じない。ここはメインスレッド
+        unsafe { panel::show(ns_window) };
+        let begun = app.state::<AppState>().showing.lock().unwrap().begin();
+        if let Some(id) = begun {
+            keep_keyboard(app, id);
+        }
+        return true;
+    }
+    let _ = app;
+    let shown = window.show().is_ok();
+    let _ = window.set_focus();
+    shown
+}
+
+#[cfg(target_os = "macos")]
+const KEY_VERIFICATIONS: u32 = 5;
+#[cfg(target_os = "macos")]
+const KEY_VERIFICATION_INTERVAL: Duration = Duration::from_millis(80);
+#[cfg(target_os = "macos")]
+const SIRI_WATCH_INTERVAL: Duration = Duration::from_millis(250);
+
+// 表示 `id` が続く間、キー入力がページに届く状態を保つ。何をするかは showing::watch_step が決める。
+// キーウインドウでも WebView が first responder でなければ、キー入力はすべて捨てられる。表示の直後に数回確かめる。
+// その後は Siri の入力ウインドウを見張る。macOS 27 はいつでもこれをアプリ内に出し、出ている間はキー入力をすべて奪う
+#[cfg(target_os = "macos")]
+fn keep_keyboard(app: &AppHandle, id: u64) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        for tick in 0u32.. {
+            let verifying_keys = tick < KEY_VERIFICATIONS;
+            std::thread::sleep(if verifying_keys {
+                KEY_VERIFICATION_INTERVAL
+            } else {
+                SIRI_WATCH_INTERVAL
+            });
+            if handle.state::<AppState>().showing.lock().unwrap().id() != id {
+                return;
+            }
+            on_main_thread(&handle, move |app| {
+                let Some(Ok(ns_window)) = app
+                    .get_webview_window("main")
+                    .map(|window| window.ns_window())
+                else {
+                    return;
+                };
+                // SAFETY: このウインドウは起動時にパネルにしてあり、アプリの終了まで閉じない。ここはメインスレッド
+                let keyboard = unsafe {
+                    showing::Keyboard {
+                        key_window: panel::is_key_window(ns_window),
+                        reaches_page: panel::receives_keys(ns_window),
+                        siri_input_window_up: panel::siri_input_window_up(),
+                    }
+                };
+                let current = app.state::<AppState>().showing.lock().unwrap().id();
+                match showing::watch_step(id, current, verifying_keys, keyboard) {
+                    showing::WatchStep::Nothing => {}
+                    // SAFETY: 上と同じ
+                    showing::WatchStep::HideSiriInputWindow => unsafe {
+                        panel::hide_siri_input_windows()
+                    },
+                    // SAFETY: 上と同じ
+                    showing::WatchStep::TakeKeyboard => unsafe { panel::show(ns_window) },
+                }
+            });
+        }
+    });
+}
+
+fn show_main_window_initially(app: &AppHandle) {
+    if MAIN_WINDOW_SHOWN.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if !state.settings.lock().unwrap().show_window_on_launch {
+        return;
+    }
+    show_main_window(app);
+}
+
+// メインウインドウを隠す。キー入力は前のアプリへ戻る。メインスレッドから呼ぶこと
+fn hide_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    app.state::<AppState>().showing.lock().unwrap().end();
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    order_out(app, &window);
+    let _ = window.emit("main-window-hidden", ());
+}
+
+#[cfg(target_os = "macos")]
+fn order_out(app: &AppHandle, window: &tauri::WebviewWindow) {
+    // アプリごと隠すと設定ウインドウも隠れるので、開いている間はメインウインドウだけを消す
+    let settings_open = is_settings_window_open(app);
+    if app.state::<AppState>().is_panel.load(Ordering::SeqCst) {
+        if let Ok(ns_window) = window.ns_window() {
+            // SAFETY: このウインドウは起動時にパネルにしてあり、アプリの終了まで閉じない。ここはメインスレッド
+            unsafe { panel::hide(ns_window, !settings_open) };
+            return;
+        }
+    }
+    let _ = window.hide();
+    // 通常のウインドウはアプリをアクティブにして表示しているので、ウインドウを消しただけでは
+    // キー入力が前のアプリへ戻らない。アプリごと隠す
+    if !settings_open {
+        let _ = app.hide();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn order_out(_app: &AppHandle, window: &tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
+// ホットキーで呼ぶ。表示中でもキー入力を受け取っていなければ、隠さずに受け取り直す。メインスレッドから呼ぶこと
+fn toggle_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
+        hide_main_window(app);
+    } else {
+        show_main_window(app);
+    }
+}
+
+// 登録済みのホットキーを解除する。解除できたら true。
+// 解除できなかった時は OS に登録が残っているので、登録済みのままにして状態をずらさない
+fn release_hotkey(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let Some(shortcut) = state.hotkey.lock().unwrap().registered else {
+        return true;
+    };
+    if let Err(error) = app.global_shortcut().unregister(shortcut) {
+        eprintln!("Failed to unregister the hotkey: {}", error);
+        return false;
+    }
+    state.hotkey.lock().unwrap().registered = None;
+    true
+}
+
+// ホットキーを OS に登録する。先に release_hotkey で前のものを解除しておくこと
+fn register_hotkey(app: &AppHandle, shortcut: Shortcut) -> Result<(), String> {
+    app.global_shortcut().register(shortcut).map_err(|error| {
+        eprintln!("Failed to register the hotkey: {}", error);
+        format!(
+            "{} could not be registered. Another application may be using it.",
+            hotkey::label(&shortcut)
+        )
+    })?;
+    app.state::<AppState>().hotkey.lock().unwrap().registered = Some(shortcut);
+    Ok(())
+}
+
+// 設定のホットキーを OS に登録する。登録済みのものが設定と違えば解除する。
+// 登録・解除はメインスレッドで処理されて完了を待つので、ロックを持ったまま呼ばない。
+// プラグインは自分のロックを持ったままホットキーのハンドラーを呼び、登録・解除でも同じロックを取るので、
+// ハンドラーから呼ばれる処理 (toggle_main_window とその先) の中からは呼ばないこと。固まる
+fn apply_hotkey(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let wanted = state.settings.lock().unwrap().hotkey.clone();
+    let current = state.hotkey.lock().unwrap().registered;
+    let problem = match wanted.as_deref().map(hotkey::parse).transpose() {
+        Ok(wanted) if wanted == current => None,
+        Ok(wanted) => {
+            if !release_hotkey(app) {
+                Some("The previous hotkey could not be released.".to_string())
+            } else {
+                wanted.and_then(|new| register_hotkey(app, new).err())
+            }
+        }
+        Err(reason) => {
+            release_hotkey(app);
+            Some(reason)
+        }
+    };
+    state.hotkey.lock().unwrap().problem = problem;
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show development-starter", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings\u{2026}", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit development-starter", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show,
+            &settings,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+    TrayIconBuilder::with_id("main")
+        .tooltip("development-starter")
+        // テンプレート画像にして、メニューバーの明暗に色を合わせる
+        .icon(tauri::include_image!("icons/tray-template.png"))
+        .icon_as_template(true)
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => on_main_thread(app, show_main_window),
+            "settings" => on_main_thread(app, show_settings_window),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
+
+const SETTINGS_WINDOW: &str = "settings";
+
+// 設定ウインドウを表示する。通常のウインドウで、最初に開く時に作り、閉じる時は隠して次に使い回す
+// (開くたびに作って破棄すると、閉じたウインドウの実体が残り続けた)。メインスレッドから呼ぶこと
+fn show_settings_window(app: &AppHandle) {
+    // メインウインドウは他のウインドウより手前に出るので、出したままだと設定ウインドウに被さる
+    hide_main_window(app);
+    let window = match app.get_webview_window(SETTINGS_WINDOW) {
+        Some(window) => {
+            // 前に開いた時のページが残っているので、今の設定を読み直させる
+            let _ = window.emit("settings-shown", ());
+            window
+        }
+        None => match build_settings_window(app) {
+            Ok(window) => window,
+            Err(error) => {
+                eprintln!("Failed to open the settings window: {}", error);
+                return;
+            }
+        },
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    // 通常のウインドウなので、アプリをアクティブにして前面に出す。開いている間も Dock には出さない。
+    // 開いている間だけ Dock に出す (ActivationPolicy を切り替える) と、閉じた後も Dock の「最近使ったアプリ」に残ることがある
+    let _ = window.set_focus();
+}
+
+fn build_settings_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    let window = tauri::WebviewWindowBuilder::new(
+        app,
+        SETTINGS_WINDOW,
+        tauri::WebviewUrl::App("settings".into()),
+    )
+    .title("development-starter Settings")
+    .inner_size(620.0, 400.0)
+    .resizable(false)
+    .maximizable(false)
+    .theme(Some(tauri::Theme::Dark))
+    // ページが描かれるまでの白い画面を見せない (メインウインドウの backgroundColor と同じ色)
+    .background_color(tauri::window::Color(0x10, 0x18, 0x28, 0xff))
+    .build()?;
+    let app_handle = app.clone();
+    let settings_window = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            // この後アプリごと隠すので、メインウインドウが出ていたら先に隠して、表示中の状態を残さない
+            hide_main_window(&app_handle);
+            let _ = settings_window.hide();
+            // アプリがアクティブなままウインドウが無くなると、キー入力がどこにも届かない。アプリごと隠して前のアプリへ返す
+            #[cfg(target_os = "macos")]
+            let _ = app_handle.hide();
+            #[cfg(not(target_os = "macos"))]
+            let _ = &app_handle;
+        }
+    });
+    Ok(window)
+}
+
+fn is_settings_window_open(app: &AppHandle) -> bool {
+    app.get_webview_window(SETTINGS_WINDOW)
+        .is_some_and(|window| window.is_visible().unwrap_or(false))
+}
+
+// 設定ウインドウに渡す今の設定
+#[derive(Debug, Serialize)]
+struct SettingsView {
+    // 今のホットキー。設定が無い時と、設定を読めない時 (理由は hotkey_problem) は None
+    hotkey: Option<HotkeyView>,
+    hotkey_problem: Option<String>,
+    show_window_on_launch: bool,
+    launch_at_login: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct HotkeyView {
+    // 表示用の表記 (`Ctrl+Option+Space`)
+    label: String,
+    #[serde(flatten)]
+    combination: hotkey::Combination,
+}
+
+fn settings_view(app: &AppHandle) -> SettingsView {
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock().unwrap().clone();
+    let hotkey_problem = state.hotkey.lock().unwrap().problem.clone();
+    SettingsView {
+        hotkey: settings
+            .hotkey
+            .and_then(|text| hotkey::parse(&text).ok())
+            .map(|shortcut| HotkeyView {
+                label: hotkey::label(&shortcut),
+                combination: hotkey::combination(&shortcut),
+            }),
+        hotkey_problem,
+        show_window_on_launch: settings.show_window_on_launch,
+        launch_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+    }
+}
+
+// 設定を変えて保存する。保存できなかった時は、動いている設定も変えない。
+// 設定のコマンドは同期コマンド (メインスレッド) のままにしている。保存するのは小さいローカルファイルで、
+// 別スレッドへ逃がすと、メインスレッドで読み書きしているホットキーの登録状態と競合する
+fn update_settings(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut settings = state.settings.lock().unwrap();
+    let mut changed = settings.clone();
+    change(&mut changed);
+    changed.save(&state.settings_path)?;
+    *settings = changed;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> SettingsView {
+    settings_view(&app)
+}
+
+#[tauri::command]
+fn set_show_window_on_launch(app: AppHandle, enabled: bool) -> Result<SettingsView, String> {
+    update_settings(&app, |settings| settings.show_window_on_launch = enabled)?;
+    Ok(settings_view(&app))
+}
+
+#[tauri::command]
+fn set_launch_at_login(app: AppHandle, enabled: bool) -> Result<SettingsView, String> {
+    let autostart = app.autolaunch();
+    let changed = if enabled {
+        autostart.enable()
+    } else {
+        autostart.disable()
+    };
+    changed.map_err(|error| format!("Failed to change launch at login: {}", error))?;
+    Ok(settings_view(&app))
+}
+
+// ホットキーを変える。`combination` が None なら解除する。
+// 新しいホットキーは保存する前に登録し、OS に断られた組み合わせを保存しない。
+// 登録か保存に失敗した時は、設定に残っている前のホットキーへ戻す
+#[tauri::command]
+fn set_hotkey(
+    app: AppHandle,
+    combination: Option<hotkey::Combination>,
+) -> Result<SettingsView, String> {
+    let text = combination.as_ref().map(hotkey::to_text);
+    let wanted = text.as_deref().map(hotkey::parse).transpose()?;
+    let current = app.state::<AppState>().hotkey.lock().unwrap().registered;
+    if wanted != current {
+        if !release_hotkey(&app) {
+            return Err("The previous hotkey could not be released.".to_string());
+        }
+        if let Some(new) = wanted {
+            if let Err(error) = register_hotkey(&app, new) {
+                apply_hotkey(&app);
+                return Err(error);
+            }
+        }
+    }
+    if let Err(error) = update_settings(&app, |settings| settings.hotkey = text) {
+        apply_hotkey(&app);
+        return Err(error);
+    }
+    app.state::<AppState>().hotkey.lock().unwrap().problem = None;
+    Ok(settings_view(&app))
+}
+
+// フロントエンドからウインドウを隠す。
+// フォーカスを失った通知は遅れて届くことがあり、その間に出し直されたウインドウを隠さないよう、
+// `only_if_unfocused` の時は今フォーカスが無いことを確かめる
+#[tauri::command]
+fn hide_window(app: AppHandle, only_if_unfocused: bool) {
+    on_main_thread(&app, move |app| {
+        let focused = app
+            .get_webview_window("main")
+            .is_some_and(|window| window.is_focused().unwrap_or(false));
+        if only_if_unfocused && focused {
+            return;
+        }
+        hide_main_window(app);
+    });
 }
 
 fn update_scan_in_background(app_handle: tauri::AppHandle) {
@@ -282,6 +776,41 @@ fn open_astragal(project_path: String) -> Result<String, String> {
         .spawn()
         .map(|_| "Astragal opened".to_string())
         .map_err(|e| format!("Failed to launch Astragal: {}", e))
+}
+
+// Dagscape の CLI は LaunchServices (`open -n`) で新しいプロセスを起動してすぐ終わるので、
+// 終了ステータスを待って失敗を画面に返す。待つ間 UI を止めないよう spawn_blocking に逃がす。
+#[tauri::command]
+async fn open_dagscape(project_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        println!("Opening Dagscape for project: {}", project_path);
+        if !std::path::Path::new(&project_path).join(".git").exists() {
+            return Err(format!("Not a git repository: {}", project_path));
+        }
+        // `dagscape` コマンドは PATH へのインストールが任意 (メニューから入れる)。
+        // 無い時に .app 内のバイナリを直接起動すると、Dagscape は `--` を解釈せず
+        // パスを捨てるうえ、このアプリの子プロセスになるので、CLI と同じく open で起動する。
+        let cli = "/usr/local/bin/dagscape";
+        let output = if std::path::Path::new(cli).exists() {
+            // `--` を挟み、`-` で始まるディレクトリ名をオプションと解釈させない
+            Command::new(cli).arg("--").arg(&project_path).output()
+        } else {
+            Command::new("/usr/bin/open")
+                .args(["-n", "-a", "Dagscape", "--args"])
+                .arg(&project_path)
+                .output()
+        }
+        .map_err(|e| format!("Failed to launch Dagscape: {}", e))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Failed to launch Dagscape: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok("Dagscape opened".to_string())
+    })
+    .await
+    .map_err(|e| format!("Failed to launch Dagscape: {}", e))?
 }
 
 #[tauri::command]
@@ -757,34 +1286,76 @@ pub fn run() {
     tauri::Builder::default()
         .on_page_load(move |webview, payload| {
             if webview.label() == "main" && payload.event() == PageLoadEvent::Finished {
-                show_main_window_initially(webview);
+                show_main_window_initially(webview.app_handle());
             }
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // 新しいインスタンスが起動した時に既存のメインウィンドウにフォーカスを当てる
-            show_main_window(app);
+            // 新しいインスタンスが起動した時に既存のメインウィンドウにフォーカスを当てる。
+            // このコールバックは非同期ランタイムのスレッドで呼ばれるので、メインスレッドに移す
+            on_main_thread(app, show_main_window);
         }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    // 登録するホットキーは 1 つだけなので、どれが押されたかは見ない
+                    if event.state() == ShortcutState::Pressed {
+                        on_main_thread(app, toggle_main_window);
+                    }
+                })
+                .build(),
+        )
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
             // アプリケーションステートを設定
+            let settings_path = app.path().app_config_dir()?.join("settings.json");
             app.manage(AppState {
                 data: Mutex::new(initial_data.clone()),
                 last_scan_time: Mutex::new(if initial_data.is_some() { Some(SystemTime::now()) } else { None }),
                 scan_mutex: Mutex::new(()),
+                settings: Mutex::new(Settings::load(&settings_path)),
+                settings_path,
+                hotkey: Mutex::new(HotkeyState::default()),
+                is_panel: AtomicBool::new(false),
+                showing: Mutex::new(Showing::default()),
             });
 
-            // メインウインドウのクローズイベントをハンドル
+            #[cfg(target_os = "macos")]
+            {
+                // Dock とアプリの切り替えに出さない。bundle は Info.plist の LSUIElement で起動時からそうなるが、
+                // dev 実行には Info.plist が無い
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if let Some(window) = app.get_webview_window("main") {
+                    // SAFETY: setup はメインスレッドで動き、ウインドウは作られた直後で生きている
+                    let converted = unsafe { panel::convert(window.ns_window()?) };
+                    app.state::<AppState>()
+                        .is_panel
+                        .store(converted, Ordering::SeqCst);
+                }
+            }
+            build_tray(app.handle())?;
+            apply_hotkey(app.handle());
+
+            // メインウインドウのイベントをハンドル
             let app_handle = app.handle().clone();
             if let Some(window) = app.get_webview_window("main") {
-                window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        // クローズをキャンセル
+                let main_window = window.clone();
+                window.on_window_event(move |event| match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        // クローズをキャンセルして隠す
                         api.prevent_close();
-                        
-                        // アプリケーションを隠す
-                        let _ = app_handle.hide();
+                        hide_main_window(&app_handle);
                     }
+                    tauri::WindowEvent::Focused(false) => {
+                        // キー入力の見張りを止める。止めないと、ユーザーが移った先のアプリからキー入力を奪い返す。
+                        // この通知は遅れて届くことがあるので、その間に出し直されていたら止めない。
+                        // 隠すかどうかはフロントエンドが決める (アクションの実行中は隠さない)
+                        if !main_window.is_focused().unwrap_or(false) {
+                            app_handle.state::<AppState>().showing.lock().unwrap().end();
+                        }
+                    }
+                    _ => {}
                 });
             }
 
@@ -793,8 +1364,7 @@ pub fn run() {
             let app_handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(5));
-                let handle = app_handle.clone();
-                let _ = app_handle.run_on_main_thread(move || show_main_window_initially(&handle));
+                on_main_thread(&app_handle, show_main_window_initially);
             });
 
             Ok(())
@@ -803,13 +1373,19 @@ pub fn run() {
             get_projects,
             open_vscode,
             open_astragal,
+            open_dagscape,
             open_beckwell,
             open_claude_desktop,
             open_codex,
             open_orca,
             open_github,
             open_github_prs,
-            get_open_vscode_project_paths
+            get_open_vscode_project_paths,
+            get_settings,
+            set_show_window_on_launch,
+            set_launch_at_login,
+            set_hotkey,
+            hide_window
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -820,7 +1396,7 @@ pub fn run() {
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { has_visible_windows: _, .. } => {
-                    // macOS の dock アイコンクリック時の処理
+                    // 起動中に Finder や `open -a` でもう一度開かれた時の処理
                     show_main_window(app_handle);
                 }
                 _ => {}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { hide } from "@tauri-apps/api/app";
+  import { listen } from "@tauri-apps/api/event";
   import { onMount, onDestroy } from "svelte";
 
   interface ProjectItem {
@@ -164,6 +164,7 @@
     v: (project) => openVSCode(project),
     b: (project) => openBeckwell(project),
     a: (project) => openAstragal(project),
+    d: (project) => openDagscape(project),
     c: (project) => openClaudeDesktop(project),
     g: (project) => openCodex(project),
     h: (project) => openGitHub(project),
@@ -175,7 +176,7 @@
     const action = ctrlShortcuts[key];
     if (!action) return;
     event.preventDefault();
-    if (key === "o" && !project.is_git_repo) return;
+    if ((key === "o" || key === "d") && !project.is_git_repo) return;
     action(project);
   }
 
@@ -207,10 +208,16 @@
     snackbarMessage = null;
   }
 
+  // ユーザーが閉じた時と時間切れの時。失敗を見せるために残していたウインドウを片付ける
+  function dismissSnackbar() {
+    hideSnackbar();
+    hideIfUnfocusedAndIdle();
+  }
+
   function showSnackbar(message: string) {
     hideSnackbar();
     snackbarMessage = message;
-    snackbarTimer = setTimeout(hideSnackbar, SNACKBAR_DURATION_MS);
+    snackbarTimer = setTimeout(dismissSnackbar, SNACKBAR_DURATION_MS);
   }
 
   // プロジェクトに対するアクションを 1 つ実行し、成功したらウインドウを隠す。
@@ -230,6 +237,7 @@
     const endFeedback = () => {
       if (isLatest()) {
         runningActionPath = null;
+        hideIfUnfocusedAndIdle();
       }
     };
     // 外部プロセスが応答しないと invoke が返らず、行が操作不能のまま残るため時間で解除する
@@ -263,6 +271,7 @@
     );
   const openOrca = invokeAction("open_orca");
   const openAstragal = invokeAction("open_astragal");
+  const openDagscape = invokeAction("open_dagscape");
   const openBeckwell = invokeAction("open_beckwell");
   const openClaudeDesktop = invokeAction("open_claude_desktop");
   const openCodex = invokeAction("open_codex");
@@ -304,23 +313,40 @@
     // 隠れている間はタイマーが間引かれ、再表示した時に古いエラーが残って見えるため先に消す
     hideSnackbar();
     try {
-      console.log("hideApp called"); // デバッグ用
-      // まず window.hide() を試す
-      await getCurrentWindow().hide();
-      console.log("Window hide completed"); // デバッグ用
-
-      // macOS では app.hide() も試す
-      await hide();
-      console.log("App hide completed"); // デバッグ用
+      await invoke("hide_window", { onlyIfUnfocused: false });
     } catch (error) {
       console.error("Failed to hide app:", error);
     }
+  }
+
+  // フォーカスを失ったら隠す。ウインドウはすべての Space で他のアプリより手前に出るので、
+  // 出したままだと使っていない間も他のアプリの上に残る。
+  // アクションの実行中と失敗の表示中は、結果を見せるために隠さない。それらが終わった時にもう一度呼ぶ
+  async function hideIfUnfocusedAndIdle() {
+    if (runningActionPath !== null || snackbarMessage !== null) return;
+    try {
+      await invoke("hide_window", { onlyIfUnfocused: true });
+    } catch (error) {
+      console.error("Failed to hide app:", error);
+    }
+  }
+
+  // ホットキーやトレイなど、この画面の外から隠された時も次の表示に前の状態を残さない。
+  // 実行中のアクションは画面から切り離す。そのままにすると、出し直した後に完了した時、
+  // 出し直したウインドウを隠したり、前の表示での失敗を出したりする
+  function resetAfterHidden() {
+    actionSequence++;
+    runningActionPath = null;
+    hideSnackbar();
+    hideTooltip();
+    clearSearch();
   }
 
   let searchInputRef = $state<HTMLInputElement>();
   let listContainerRef = $state<HTMLDivElement>();
   // ウインドウフォーカス監視の解除関数
   let unlistenFocus: (() => void) | null = null;
+  let unlistenHidden: (() => void) | null = null;
   let lastNavigationAt = 0;
   let autoFocusTimer: ReturnType<typeof setInterval> | null = null;
   const AUTO_FOCUS_INTERVAL_MS = 5000;
@@ -395,11 +421,14 @@
           if (focused) {
             loadOpenPaths();
             focusSearchInputWithRetry();
+          } else {
+            hideIfUnfocusedAndIdle();
           }
         },
       );
+      unlistenHidden = await listen("main-window-hidden", resetAfterHidden);
     } catch (e) {
-      console.error("Failed to listen window focus:", e);
+      console.error("Failed to listen window events:", e);
     }
     try {
       appData = await invoke<AppData>("get_projects");
@@ -420,20 +449,83 @@
 
   onDestroy(() => {
     unlistenFocus?.();
+    unlistenHidden?.();
     window.removeEventListener("focus", focusSearchInputWithRetry);
     if (autoFocusTimer !== null) clearInterval(autoFocusTimer);
     cancelFocusRetry();
   });
+
+  // ネイティブの title ツールチップは表示まで待たされるので、data-tooltip を持つ要素に自前で即表示する。
+  // リストのスクロール領域に切り取られないよう、position: fixed でページ直下に 1 つだけ置く。
+  let tooltip = $state<{ text: string; anchorX: number; anchorY: number } | null>(null);
+  let tooltipRef = $state<HTMLDivElement>();
+  let tooltipLeft = $state(0);
+  const TOOLTIP_MARGIN = 4;
+
+  function handleTooltipMouseover(event: MouseEvent) {
+    const target = (event.target as Element | null)?.closest<HTMLElement>("[data-tooltip]");
+    const text = target?.dataset.tooltip;
+    if (!target || !text) {
+      tooltip = null;
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    tooltip = { text, anchorX: rect.left + rect.width / 2, anchorY: rect.top };
+  }
+
+  function hideTooltip() {
+    tooltip = null;
+  }
+
+  // 右端のボタンでは吹き出しがウインドウからはみ出すので、本体だけ内側へずらし、ツノはボタンを指したままにする
+  $effect(() => {
+    if (!tooltip || !tooltipRef) return;
+    const width = tooltipRef.offsetWidth;
+    const maxLeft = window.innerWidth - width - TOOLTIP_MARGIN;
+    tooltipLeft = Math.max(TOOLTIP_MARGIN, Math.min(tooltip.anchorX - width / 2, maxLeft));
+  });
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window
+  onkeydown={(e) => {
+    // 検索で一覧が描き変わると、吹き出しが指していたボタンが消えたまま残るので、キー入力で閉じる
+    hideTooltip();
+    handleKeydown(e);
+  }}
+  onblur={hideTooltip}
+/>
+<svelte:document
+  onmouseover={handleTooltipMouseover}
+  onmouseout={(e) => {
+    if (!e.relatedTarget) hideTooltip();
+  }}
+  onscrollcapture={hideTooltip}
+  onmousedown={hideTooltip}
+/>
+
+{#if tooltip}
+  <div
+    bind:this={tooltipRef}
+    data-annotate="tooltip"
+    role="tooltip"
+    class="tooltip"
+    style:left="{tooltipLeft}px"
+    style:top="{tooltip.anchorY}px"
+  >
+    {tooltip.text}
+    <span class="tooltip-arrow" style:left="{tooltip.anchorX - tooltipLeft}px"></span>
+  </div>
+{/if}
 
 <main
   class="h-screen w-full overflow-hidden bg-gray-900 text-white flex flex-col"
 >
   <div class="flex flex-col h-full">
-    <!-- 検索ボックス（固定） -->
-    <div class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900">
+    <!-- 検索ボックス（固定）。タイトルバーが無いので、入力欄の周りをつかんでウインドウを動かす -->
+    <div
+      data-tauri-drag-region
+      class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900"
+    >
       <input
         bind:this={searchInputRef}
         bind:value={searchQuery}
@@ -518,11 +610,14 @@
                 </div>
               {/if}
               <div
-                class="hover-menu absolute right-2 bottom-2 z-10 flex flex-row gap-3 text-xl"
+                class={`hover-menu absolute right-2 z-10 flex flex-row gap-3 text-xl ${
+                  // 先頭行は上にはみ出すとリストのスクロール領域に切り取られるので、行の内側に収める
+                  index === 0 ? "top-1" : "-top-2"
+                }`}
               >
                 <button
                   data-annotate="button-orca"
-                  title={project.is_git_repo
+                  data-tooltip={project.is_git_repo
                     ? "Open in Orca"
                     : "Open in Orca (not a git repository)"}
                   aria-label="Open in Orca"
@@ -559,7 +654,7 @@
                 </button>
                 <button
                   data-annotate="button-vscode"
-                  title="Open in VSCode"
+                  data-tooltip="Open in VSCode"
                   aria-label="Open in VSCode"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -571,7 +666,7 @@
                 </button>
                 <button
                   data-annotate="button-beckwell"
-                  title="Open in Beckwell"
+                  data-tooltip="Open in Beckwell"
                   aria-label="Open in Beckwell"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -583,7 +678,7 @@
                 </button>
                 <button
                   data-annotate="button-claude"
-                  title="Open in Claude Desktop"
+                  data-tooltip="Open in Claude Desktop"
                   aria-label="Open in Claude Desktop"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -598,7 +693,7 @@
                 </button>
                 <button
                   data-annotate="button-codex"
-                  title="Open in ChatGPT (Codex)"
+                  data-tooltip="Open in ChatGPT (Codex)"
                   aria-label="Open in ChatGPT (Codex)"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -613,7 +708,7 @@
                 </button>
                 <button
                   data-annotate="button-astragal"
-                  title="Open in Astragal"
+                  data-tooltip="Open in Astragal"
                   aria-label="Open in Astragal"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -624,8 +719,28 @@
                   <i class="bi bi-terminal-fill"></i>
                 </button>
                 <button
+                  data-annotate="button-dagscape"
+                  data-tooltip={project.is_git_repo
+                    ? "Open in Dagscape"
+                    : "Open in Dagscape (not a git repository)"}
+                  aria-label="Open in Dagscape"
+                  aria-disabled={!project.is_git_repo}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    if (!project.is_git_repo) return;
+                    openDagscape(project);
+                  }}
+                  class={`function-button ${
+                    project.is_git_repo
+                      ? "hover:bg-amber-400!"
+                      : "opacity-30 cursor-not-allowed"
+                  }`}
+                >
+                  <i class="bi bi-sign-merge-right"></i>
+                </button>
+                <button
                   data-annotate="button-github"
-                  title="Open GitHub page"
+                  data-tooltip="Open GitHub page"
                   aria-label="Open GitHub page"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -637,7 +752,7 @@
                 </button>
                 <button
                   data-annotate="button-github-prs"
-                  title="Open GitHub Pull Requests"
+                  data-tooltip="Open GitHub Pull Requests"
                   aria-label="Open GitHub Pull Requests"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -649,7 +764,7 @@
                 </button>
                 <button
                   data-annotate="button-copy-path"
-                  title="Copy project path"
+                  data-tooltip="Copy project path"
                   aria-label="Copy project path"
                   onclick={(e) => {
                     e.stopPropagation();
@@ -710,7 +825,7 @@
               data-annotate="button-snackbar-close"
               aria-label="Close"
               class="flex-shrink-0 cursor-pointer"
-              onclick={hideSnackbar}
+              onclick={dismissSnackbar}
             >
               <i class="bi bi-x-lg"></i>
             </button>
@@ -726,11 +841,12 @@
         <span class="tip">Ctrl+V: VSCode</span>
         <span class="tip">Ctrl+B: Beckwell</span>
         <span class="tip">Ctrl+A: Astragal</span>
+        <span class="tip">Ctrl+D: Dagscape</span>
         <span class="tip">Ctrl+C: Claude</span>
         <span class="tip">Ctrl+G: ChatGPT</span>
         <span class="tip">Ctrl+H: GitHub</span>
         <span class="tip">Ctrl+R: Pull Requests</span>
-        <span class="tip">Esc Quit</span>
+        <span class="tip">Esc: Hide</span>
       </div>
     </div>
   </div>
@@ -750,6 +866,13 @@
         display: flex;
       }
     }
+  }
+  .tooltip {
+    @apply fixed z-50 pointer-events-none whitespace-nowrap rounded bg-gray-950 px-2 py-1 text-xs text-white shadow-lg;
+    transform: translateY(calc(-100% - 8px));
+  }
+  .tooltip-arrow {
+    @apply absolute top-full -translate-x-1/2 border-6 border-transparent border-t-gray-950;
   }
   .tip {
     @apply bg-gray-700 px-1 py-0.5 rounded inline-block mr-1 mb-1;
