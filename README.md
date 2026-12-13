@@ -2,6 +2,18 @@
 
 このアプリは、${HOME}/workspace 内のプロジェクトを素早く開くためのランチャーアプリです。
 
+## 対応 OS
+
+macOS と Windows (x64)。GitHub の Release に、macOS の dmg と Windows のインストーラー (`development-starter_<version>_x64-setup.exe`) がある。
+
+Windows では次のとおり動く。
+
+- タスクトレイに常駐する (左クリックでウインドウを表示、右クリックでメニュー)。ホットキーの既定は `Ctrl+Alt+Space`
+- `%USERPROFILE%\workspace` と `%USERPROFILE%\home-files` のフォルダを一覧に出す
+- VSCode / Astragal / Claude Desktop / ChatGPT (Codex) / GitHub ページを開ける。Orca / Beckwell / Dagscape は PATH にコマンドがあれば開ける
+- 次の機能は無い: VSCode で開いているプロジェクトのハイライト、Orca の Recent 順の先頭への移動と前面化、フルスクリーンのアプリの上への表示
+- インストーラーは署名していないので、実行時に SmartScreen の警告が出る
+
 ## インストール・ビルド
 
 ### 開発環境のセットアップ
@@ -23,6 +35,8 @@ npm run tauri build
 ```
 
 ビルド後の実行ファイルは `src-tauri/target/release/development-starter` に作成されます。
+
+Windows のインストーラーは `npx tauri build --bundles nsis` で `src-tauri/target/release/bundle/nsis/` に作成されます。
 
 ## 使い方
 

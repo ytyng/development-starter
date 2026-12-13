@@ -8,7 +8,7 @@ name: Release
 # 直 push で diff は変わるが結果は変わらない (冪等)。path フィルターを付けないのも
 # 同じ理由で、bump が想定外の形で入っても取りこぼさないため。
 #
-# 構成は ytyng/beckwell の release.yml と同じ (cyberneura/astragal の release.yml を macOS だけにしたもの)。
+# 構成は cyberneura/astragal の release.yml と同じ (macOS の dmg と Windows の NSIS インストーラーを 1 つの Release に上げる)。
 on:
   push:
     branches: [main]
@@ -145,7 +145,8 @@ jobs:
   # リリースビルドの門番。方針: cyberneura/cyberneura-github-actions の
   # docs/build-requires-tests.md
   #
-  # runs-on を build と同じ macOS にしてあるのは方針のルール 4 による (macOS 専用アプリ)。
+  # runs-on を build と同じ macOS / Windows にしてあるのは方針のルール 4 による
+  # (OS ごとの cfg のコードは、その OS でしかコンパイルされない)。
   test:
     # push / dispatch では、実際にリリースする version の時だけ走らせる。plan を
     # 通さず無条件に走らせると、リリースを伴わない main への push のたびに macOS
@@ -159,7 +160,12 @@ jobs:
           && (github.event_name == 'pull_request'
               || (needs.plan.result == 'success'
                   && needs.plan.outputs.release == 'true')) }}
-    runs-on: macos-latest
+    # 片方の OS が落ちても、もう片方の結果は見たいので止めない
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -206,9 +212,8 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
   # 成果物を上げる先の draft Release を、ビルドの前に 1 つだけ用意する。
-  # macOS だけなので matrix の重複は起きないが、astragal / queryfolio と同じく
-  # releaseId で渡す形にしておく (Windows などを足した時に draft が 2 つできないように。
-  # CYBERNEURA-DEV-771)。
+  # build は OS ごとの matrix なので、各 leg が自分で draft を作ると draft が 2 つできる。
+  # ここで作った 1 つを releaseId で渡す。
   #
   # 失敗した run が残した draft は再利用し、target_commitish をこの run の commit に
   # 直す (draft を最初に作った run の commit のまま公開すると、tag が中身と食い違う)。
@@ -273,8 +278,20 @@ jobs:
     needs: [plan, test, draft]
     # PR では成果物を作らない (Apple の証明書を PR のコードに触らせないためでもある)。
     if: github.event_name != 'pull_request' && needs.plan.outputs.release == 'true'
-    # Intel / Apple Silicon 両対応の universal dmg。Developer ID 署名 + 公証 (.app と dmg の両方)。
-    runs-on: macos-latest
+    # macOS: Intel / Apple Silicon 両対応の universal dmg。Developer ID 署名 + 公証 (.app と dmg の両方)。
+    # Windows: x64 の NSIS インストーラー (署名なし)。
+    # 片方が落ちたら publish は走らず、draft のまま残る。
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            content-type: application/x-apple-diskimage
+          - platform: windows-latest
+            rust-targets: ''
+            content-type: application/octet-stream
+    runs-on: ${{ matrix.platform }}
     # Rust キャッシュが空の状態での universal (2 アーキ) ビルドに加えて、Apple の
     # 公証サービス待ちが読めないので長めに取る。ハングした時の上限であって通常は
     # ここまで使わない。
@@ -308,7 +325,7 @@ jobs:
         uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.rust-targets }}
 
       - name: Cache Rust (cargo + target)
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -324,6 +341,7 @@ jobs:
       # keychain のパスワードは使い捨てなので Secret にせずその場で生成する。
       # (Secret が揃っていることは plan で確認済み)
       - name: Import Apple Developer certificate
+        if: matrix.platform == 'macos-latest'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -359,6 +377,7 @@ jobs:
       # APPLE_* を渡すと tauri CLI が .app に Developer ID 署名 + 公証 + staple を行い、
       # dmg にも署名する。dmg の公証はしないので次のステップで行う。
       - name: Build (sign and notarize the app)
+        if: matrix.platform == 'macos-latest'
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -369,6 +388,7 @@ jobs:
       # dmg を公証しないと、ダウンロードした dmg が Gatekeeper の検査 (spctl --type open) で
       # rejected (Unnotarized Developer ID) になる。中の .app は公証済みでも、dmg は別に要る。
       - name: Notarize the dmg
+        if: matrix.platform == 'macos-latest'
         id: dmg
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -407,11 +427,31 @@ jobs:
           spctl --assess --type open --context context:primary-signature -vv "$DMG"
           echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
 
+      # Windows ランナーの既定シェルは PowerShell なので、bash のステップには shell を書く。
+      # Apple の Secret はこの leg に渡さない。
+      - name: Build the Windows installer
+        if: matrix.platform == 'windows-latest'
+        id: nsis
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          npx tauri build --bundles nsis
+          # dmg と同じく、rust-cache が復元した前の version のインストーラーを拾わない
+          shopt -s nullglob
+          exes=(src-tauri/target/release/bundle/nsis/*_"${VERSION}"_x64-setup.exe)
+          if [ ${#exes[@]} -ne 1 ]; then
+            echo "::error::expected exactly one installer for ${VERSION}, found ${#exes[@]}: ${exes[*]}"
+            exit 1
+          fi
+          echo "exe=${exes[0]}" >> "$GITHUB_OUTPUT"
+
       # 上げる直前に、draft がまだ draft のままで、この run の commit を指していることを確かめる。
       # 失敗した古い run の「Re-run failed jobs」は plan / draft をやり直さず、保存済みの
       # releaseId に古い commit の成果物を上げる。その間に別の run が同じ version を公開して
       # いると、公開済みの Release の asset を差し替えてしまう。
       - name: Confirm the draft still belongs to this run
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -426,14 +466,16 @@ jobs:
       # draft ジョブが用意した draft Release に、tag ではなく ID で上げる。
       # ビルドが途中で失敗しても不完全な Release が公開されないよう、成功後に publish
       # ジョブで公開する。
-      - name: Upload the dmg to the draft release
+      - name: Upload the dmg / installer to the draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_ID: ${{ needs.draft.outputs.release_id }}
-          DMG: ${{ steps.dmg.outputs.dmg }}
+          ASSET: ${{ steps.dmg.outputs.dmg || steps.nsis.outputs.exe }}
+          CONTENT_TYPE: ${{ matrix.content-type }}
         run: |
-          NAME=$(basename "$DMG")
+          NAME=$(basename "$ASSET")
           export NAME
           # 再実行では前の run が上げた同名の asset が残っていて、同じ名前では上げられない。
           for id in $(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}/assets?per_page=100" \
@@ -442,7 +484,7 @@ jobs:
             echo "Deleted the previous asset ${id} (${NAME})."
           done
           gh api -X POST "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${NAME}" \
-            -H "Content-Type: application/x-apple-diskimage" --input "$DMG" --jq '.browser_download_url'
+            -H "Content-Type: ${CONTENT_TYPE}" --input "$ASSET" --jq '.browser_download_url'
 
   # ビルド・アップロードが成功した時のみ draft を公開する。
   # 失敗した場合は draft のまま残る (不完全な Release は公開されない)。

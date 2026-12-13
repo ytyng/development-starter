@@ -5,6 +5,7 @@
 
 ${HOME}/workspace 内のプロジェクトを素早く開くためのランチャー Tauri アプリケーション。VSCode や iTerm での開発環境起動、GitHub ページアクセスをキーボードショートカットで高速実行可能。
 メニューバー (トレイ) に常駐し、Dock には出ない。ウインドウはホットキー・トレイ・もう一度起動する、のどれでも表示できる。
+macOS と Windows で動く (Windows で違うところは「Windows」の節)。
 
 ## フレームワーク・技術スタック
 
@@ -230,6 +231,42 @@ npx tauri build --debug --bundles app --config '{"identifier":"com.ytyng.develop
 - 人が作業している画面では、キー入力を合成して送らない。`osascript` の `keystroke` / `key code` は最前面のアプリに届くので、
   検証用のウインドウが隠れた後は作業中のアプリに入力される。操作はアクセシビリティ経由 (ボタン・メニューのクリック) で行い、
   送るキーは検証用のホットキーだけにする
+
+## Windows
+
+macOS と Windows (x64) で動く。この文書の他の節は macOS の表記 (メニューバー・Dock・`Option`・`~/Library`) で書いてあり、
+Windows で違うところをここにまとめる。配布物は NSIS インストーラー (`development-starter_<version>_x64-setup.exe`、署名なし) で、
+ユーザー単位で `%LOCALAPPDATA%\development-starter\` に入る。
+
+| 項目 | Windows での動作 |
+|---|---|
+| 常駐 | タスクトレイに常駐する。アイコンはアプリアイコン。左クリックでウインドウを表示、右クリックでメニュー |
+| メインウインドウ | 通常のウインドウを、タスクバーに出さず常に手前に出す。フォーカスを失ったら隠すのは同じ |
+| ホットキー | 既定は同じ `Ctrl+Alt+Space`。表記は `Option` → `Alt`、`Cmd` → `Win` (`Win` を含む組み合わせの多くは OS が使っていて登録できない) |
+| カーソルのあるモニターへ出す | Tauri の API の物理ピクセルで計算する。scale の違うモニターへ移した時は、移した後に OS がウインドウの大きさを変えるので中央から少しずれる |
+| スキャンするフォルダ | `%USERPROFILE%\workspace` と `%USERPROFILE%\home-files` |
+| 設定ファイル | `%APPDATA%\com.ytyng.development-starter\settings.json` |
+| Launch at login | レジストリ `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+| VSCode | `%LOCALAPPDATA%\Programs\Microsoft VS Code Insiders\Code - Insiders.exe` → `...\Microsoft VS Code\Code.exe` → `%ProgramFiles%\Microsoft VS Code\Code.exe` の順に探す |
+| Astragal | `%LOCALAPPDATA%\Astragal\astragal.exe`。無ければ PATH の `astragal` |
+| Orca / Beckwell / Dagscape | PATH の `orca` / `beckwell` / `dagscape` を呼ぶ (入っていなければ失敗をスナックバーに出す) |
+| Claude Desktop / ChatGPT (Codex) / GitHub | URL を OS に渡して開く (`claude://` / `codex://` は、そのアプリが入っていれば開く) |
+
+Windows で無効な機能:
+
+- VSCode で開いているプロジェクトのハイライト (`pgrep` / `lsof` が無い。`get_open_vscode_project_paths` は空を返す)
+- Orca の Recent 順の先頭への移動 (`orca-recently` はシェルのスクリプト) と、Orca の前面化 (`open -a Orca`)
+- フルスクリーンのアプリの上に出すこと・キー入力の見張り・角を丸く切り抜くこと (どれも NSPanel の機能。`panel.rs` は macOS だけでコンパイルする)
+
+実装上の注意:
+
+- 外部コマンドは `command()` で作る。GUI アプリからコンソールプログラム (git など) を呼ぶと、呼ぶたびにコンソールウインドウが出るので、
+  `CREATE_NO_WINDOW` を付けている
+- `/usr/local/bin/...` のような Unix の候補パスは Windows では使わない (`#[cfg(not(windows))]`)。Windows では現在のドライブ直下
+  (`C:\usr\local\bin\...`) を指し、他のユーザーが実行ファイルを置ける場所になりうる。`find_command` も絶対パスでない候補を選ばない
+- ホームディレクトリは `config::home_dir` で読む (Windows は `HOME` を持たず `USERPROFILE`)
+- ビルド: `npx tauri build --bundles nsis` → `src-tauri/target/release/bundle/nsis/`。`/S` を付けて実行するとサイレントインストール
+- GitHub Actions の `test` / `build` は macOS と Windows の両方で走る
 
 ## 技術的な注意点
 

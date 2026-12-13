@@ -140,8 +140,62 @@ fn move_to_cursor_monitor<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     }
 }
 
+// Windows の仮想スクリーンは全モニターで 1 つの物理ピクセルの座標系なので、Tauri の API の値をそのまま使える
 #[cfg(not(target_os = "macos"))]
-fn move_to_cursor_monitor<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
+fn move_to_cursor_monitor<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    let rect = |position: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>| {
+        placement::Rect {
+            x: position.x as f64,
+            y: position.y as f64,
+            width: size.width as f64,
+            height: size.height as f64,
+        }
+    };
+    let Ok(monitors) = window.available_monitors() else {
+        return;
+    };
+    let monitors: Vec<placement::Monitor> = monitors
+        .iter()
+        .map(|monitor| placement::Monitor {
+            bounds: rect(*monitor.position(), *monitor.size()),
+            work_area: rect(monitor.work_area().position, monitor.work_area().size),
+        })
+        .collect();
+    let (Ok(cursor), Ok(position), Ok(size)) = (
+        window.cursor_position(),
+        window.outer_position(),
+        window.outer_size(),
+    ) else {
+        return;
+    };
+    let current = rect(position, size);
+    if let Some(frame) = placement::place(&monitors, (cursor.x, cursor.y), current) {
+        if (frame.width, frame.height) != (current.width, current.height) {
+            let _ = window.set_size(tauri::PhysicalSize::new(
+                frame.width as u32,
+                frame.height as u32,
+            ));
+        }
+        let _ = window.set_position(tauri::PhysicalPosition::new(
+            frame.x as i32,
+            frame.y as i32,
+        ));
+    }
+}
+
+// コンソールを持たない GUI アプリからコンソールプログラム (git など) を呼ぶと、Windows は呼ぶたびに
+// コンソールウインドウを出す。CREATE_NO_WINDOW で出さない
+fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
 
 fn on_main_thread(app: &AppHandle, task: impl FnOnce(&AppHandle) + Send + 'static) {
     let handle = app.clone();
@@ -362,19 +416,43 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &quit,
         ],
     )?;
-    TrayIconBuilder::with_id("main")
+    let tray = TrayIconBuilder::with_id("main")
         .tooltip("development-starter")
-        // テンプレート画像にして、メニューバーの明暗に色を合わせる
-        .icon(tauri::include_image!("icons/tray-template.png"))
-        .icon_as_template(true)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => on_main_thread(app, show_main_window),
             "settings" => on_main_thread(app, show_settings_window),
             "quit" => app.exit(0),
             _ => {}
-        })
-        .build(app)?;
+        });
+    // テンプレート画像にして、メニューバーの明暗に色を合わせる
+    #[cfg(target_os = "macos")]
+    let tray = tray
+        .icon(tauri::include_image!("icons/tray-template.png"))
+        .icon_as_template(true);
+    // Windows にテンプレート画像の仕組みは無く、黒一色の画像は暗いタスクバーで見えないので、アプリのアイコンを出す。
+    // 左クリックはウインドウの表示にして、メニューは右クリックで出す (Windows のトレイの慣習)
+    #[cfg(not(target_os = "macos"))]
+    let tray = {
+        use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+        let tray = tray
+            .show_menu_on_left_click(false)
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    on_main_thread(tray.app_handle(), show_main_window);
+                }
+            });
+        match app.default_window_icon() {
+            Some(icon) => tray.icon(icon.clone()),
+            None => tray,
+        }
+    };
+    tray.build(app)?;
     Ok(())
 }
 
@@ -438,6 +516,7 @@ fn build_settings_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow>
     Ok(window)
 }
 
+#[cfg(target_os = "macos")]
 fn is_settings_window_open(app: &AppHandle) -> bool {
     app.get_webview_window(SETTINGS_WINDOW)
         .is_some_and(|window| window.is_visible().unwrap_or(false))
@@ -631,12 +710,34 @@ fn get_vscode_command() -> String {
     // } else {
     //     "code".to_string()
     // }
-    "/opt/homebrew/bin/code-insiders".to_string()
+    #[cfg(not(windows))]
+    return "/opt/homebrew/bin/code-insiders".to_string();
+    // bin\code.cmd はバッチファイルで、引数の受け渡しに cmd.exe の解釈が挟まる。本体の exe を直接呼ぶ
+    #[cfg(windows)]
+    {
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let program_files = std::env::var("ProgramFiles").unwrap_or_default();
+        find_command(
+            &[
+                &format!("{local}\\Programs\\Microsoft VS Code Insiders\\Code - Insiders.exe"),
+                &format!("{local}\\Programs\\Microsoft VS Code\\Code.exe"),
+                &format!("{program_files}\\Microsoft VS Code\\Code.exe"),
+            ],
+            "code.cmd",
+        )
+    }
+}
+
+// アプリのインストーラー (NSIS、ユーザー単位) が入れる場所 `%LOCALAPPDATA%\<アプリ名>\<exe>`
+#[cfg(windows)]
+fn local_app_exe(app: &str, exe: &str) -> String {
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    format!("{local}\\{app}\\{exe}")
 }
 
 fn get_git_remote_info(project_path: &str) -> Result<(String, String), String> {
     // git remote get-url origin を実行
-    let output = Command::new("git")
+    let output = command("git")
         .arg("-C")
         .arg(project_path)
         .arg("remote")
@@ -704,7 +805,7 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
                     .map(|ext| ext == "code-workspace")
                     .unwrap_or(false)
                 {
-                    return std::process::Command::new(&vscode_cmd)
+                    return command(&vscode_cmd)
                         .arg(path.to_string_lossy().as_ref())
                         .spawn()
                         .map(|_| format!("VSCode ({}) opened with workspace file", vscode_cmd))
@@ -715,7 +816,7 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
     }
 
     // workspace file が見つからない場合やhas_workspace_fileがfalseの場合はフォルダを開く
-    std::process::Command::new(&vscode_cmd)
+    command(&vscode_cmd)
         .arg(&project_path)
         .spawn()
         .map(|_| format!("VSCode ({}) opened with folder", vscode_cmd))
@@ -725,9 +826,12 @@ fn open_vscode(project_path: String, has_workspace_file: bool) -> Result<String,
 // 候補パスのうち最初に存在するものを返し、どれも無ければ fallback を返す。
 // GUI から起動された bundle アプリはシェルの PATH を継承しないため、
 // CLI はフルパスで指定する必要がある。
+// 絶対パスでない候補は使わない。Windows では `/usr/local/bin/x` がドライブ直下 (`C:\usr\local\bin\x`) を指し、
+// そこは他のユーザーがファイルを置ける場所になりうる。
 fn find_command(candidates: &[&str], fallback: &str) -> String {
     for candidate in candidates {
-        if std::path::Path::new(candidate).exists() {
+        let path = std::path::Path::new(candidate);
+        if path.is_absolute() && path.exists() {
             return candidate.to_string();
         }
     }
@@ -749,12 +853,13 @@ fn encode_query_value(value: &str) -> String {
     encoded
 }
 
-fn open_url_scheme(url: &str) -> Result<(), String> {
-    Command::new("open")
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Failed to open {}: {}", url, e))
+// URL を、そのスキームに登録されたアプリ (https なら既定のブラウザ) で開く
+fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let opened = Command::new("open").arg(url).spawn().map(|_| ());
+    #[cfg(not(target_os = "macos"))]
+    let opened = tauri_plugin_opener::open_url(url, None::<&str>);
+    opened.map_err(|e| format!("Failed to open {}: {}", url, e))
 }
 
 #[tauri::command]
@@ -763,6 +868,7 @@ fn open_astragal(project_path: String) -> Result<String, String> {
     // `astragal` コマンドは PATH へのインストールが任意 (メニューから入れる) なので、
     // 未インストールでも動くようにアプリ本体のバイナリにフォールバックする。
     // 起動済みなら single-instance 経由で既存ウインドウに新しいタブが開く。
+    #[cfg(not(windows))]
     let astragal = find_command(
         &[
             "/usr/local/bin/astragal",
@@ -770,7 +876,9 @@ fn open_astragal(project_path: String) -> Result<String, String> {
         ],
         "astragal",
     );
-    Command::new(&astragal)
+    #[cfg(windows)]
+    let astragal = find_command(&[&local_app_exe("Astragal", "astragal.exe")], "astragal");
+    command(&astragal)
         .arg("--working-directory")
         .arg(&project_path)
         .spawn()
@@ -790,17 +898,22 @@ async fn open_dagscape(project_path: String) -> Result<String, String> {
         // `dagscape` コマンドは PATH へのインストールが任意 (メニューから入れる)。
         // 無い時に .app 内のバイナリを直接起動すると、Dagscape は `--` を解釈せず
         // パスを捨てるうえ、このアプリの子プロセスになるので、CLI と同じく open で起動する。
-        let cli = "/usr/local/bin/dagscape";
-        let output = if std::path::Path::new(cli).exists() {
-            // `--` を挟み、`-` で始まるディレクトリ名をオプションと解釈させない
-            Command::new(cli).arg("--").arg(&project_path).output()
-        } else {
-            Command::new("/usr/bin/open")
-                .args(["-n", "-a", "Dagscape", "--args"])
-                .arg(&project_path)
-                .output()
-        }
-        .map_err(|e| format!("Failed to launch Dagscape: {}", e))?;
+        #[cfg(not(windows))]
+        let output = {
+            let cli = "/usr/local/bin/dagscape";
+            if std::path::Path::new(cli).exists() {
+                // `--` を挟み、`-` で始まるディレクトリ名をオプションと解釈させない
+                Command::new(cli).arg("--").arg(&project_path).output()
+            } else {
+                Command::new("/usr/bin/open")
+                    .args(["-n", "-a", "Dagscape", "--args"])
+                    .arg(&project_path)
+                    .output()
+            }
+        };
+        #[cfg(windows)]
+        let output = command("dagscape").arg("--").arg(&project_path).output();
+        let output = output.map_err(|e| format!("Failed to launch Dagscape: {}", e))?;
         if !output.status.success() {
             return Err(format!(
                 "Failed to launch Dagscape: {}",
@@ -816,9 +929,12 @@ async fn open_dagscape(project_path: String) -> Result<String, String> {
 #[tauri::command]
 fn open_beckwell(project_path: String) -> Result<String, String> {
     println!("Opening Beckwell for project: {}", project_path);
+    #[cfg(not(windows))]
     let beckwell = find_command(&["/usr/local/bin/beckwell"], "beckwell");
+    #[cfg(windows)]
+    let beckwell = "beckwell".to_string();
     // ディレクトリ引数を渡すと、そのディレクトリを cwd にした新しいチャットタブが開く
-    Command::new(&beckwell)
+    command(&beckwell)
         .arg(&project_path)
         .spawn()
         .map(|_| "Beckwell opened".to_string())
@@ -832,7 +948,7 @@ fn open_claude_desktop(project_path: String) -> Result<String, String> {
         "claude://code/new?folder={}",
         encode_query_value(&project_path)
     );
-    open_url_scheme(&url)?;
+    open_url(&url)?;
     Ok("Claude Desktop opened".to_string())
 }
 
@@ -846,12 +962,15 @@ fn open_codex(project_path: String) -> Result<String, String> {
         "codex://threads/new?path={}",
         encode_query_value(&project_path)
     );
-    open_url_scheme(&url)?;
+    open_url(&url)?;
     Ok("Codex opened".to_string())
 }
 
 fn get_orca_command() -> String {
-    find_command(&["/usr/local/bin/orca", "/opt/homebrew/bin/orca"], "orca")
+    #[cfg(not(windows))]
+    return find_command(&["/usr/local/bin/orca", "/opt/homebrew/bin/orca"], "orca");
+    #[cfg(windows)]
+    return "orca".to_string();
 }
 
 // Orca の UI でプロジェクトのワークツリーをアクティブにする。
@@ -861,7 +980,7 @@ fn get_orca_command() -> String {
 // ターミナルを作って遷移させる。
 fn activate_orca_worktree(orca: &str, project_path: &str) -> Result<(), String> {
     let selector = format!("path:{}", project_path);
-    let output = Command::new(orca)
+    let output = command(orca)
         .args(["terminal", "list", "--worktree", &selector, "--json"])
         .output()
         .map_err(|e| format!("Failed to run orca terminal list: {}", e))?;
@@ -882,7 +1001,7 @@ fn activate_orca_worktree(orca: &str, project_path: &str) -> Result<(), String> 
         .and_then(|t| t["handle"].as_str())
         .map(|s| s.to_string());
     let Some(handle) = handle else {
-        let output = Command::new(orca)
+        let output = command(orca)
             .args(["terminal", "create", "--worktree", &selector, "--focus", "--json"])
             .output()
             .map_err(|e| format!("Failed to run orca terminal create: {}", e))?;
@@ -894,7 +1013,7 @@ fn activate_orca_worktree(orca: &str, project_path: &str) -> Result<(), String> 
         }
         return Ok(());
     };
-    let output = Command::new(orca)
+    let output = command(orca)
         .args(["terminal", "switch", "--terminal", &handle, "--json"])
         .output()
         .map_err(|e| format!("Failed to run orca terminal switch: {}", e))?;
@@ -913,9 +1032,9 @@ fn activate_orca_worktree(orca: &str, project_path: &str) -> Result<(), String> 
 // また shebang が `/usr/bin/env python3` で、GUI の PATH (/usr/bin:/bin:...) だと
 // macOS 同梱の Python 3.9 が選ばれ、`dict | None` の型注釈で TypeError になる。
 // Homebrew の python3 が先に見つかるよう PATH の先頭に足す。
+#[cfg(unix)]
 fn move_orca_project_to_top(orca: &str, project_path: &str) -> Result<(), String> {
-    let home_dir = std::env::var("HOME").unwrap_or_default();
-    let script = PathBuf::from(home_dir).join("home-files/bin/orca-recently");
+    let script = config::home_dir().join("home-files/bin/orca-recently");
     let path = format!(
         "/opt/homebrew/bin:/usr/local/bin:{}",
         std::env::var("PATH").unwrap_or_default()
@@ -935,12 +1054,18 @@ fn move_orca_project_to_top(orca: &str, project_path: &str) -> Result<(), String
     Ok(())
 }
 
+// orca-recently は shebang で動くスクリプトで、Windows はそのままでは実行できない
+#[cfg(not(unix))]
+fn move_orca_project_to_top(_orca: &str, _project_path: &str) -> Result<(), String> {
+    Ok(())
+}
+
 // Orca にこのパスのリポジトリが登録済みかを確認する。
 // `orca repo list --json` の出力に `"<project_path>"` (前後にダブルクオート付き) が
 // 含まれるかで判定する。JSON の path 値はダブルクオートで囲まれるため、閉じクオートまで
 // 一致させることで前方一致による誤検出 (例: /foo/bar と /foo/bar-2) を避けられる。
 fn is_orca_repo_registered(project_path: &str) -> bool {
-    let output = match Command::new(get_orca_command())
+    let output = match command(get_orca_command())
         .args(["repo", "list", "--json"])
         .output()
     {
@@ -978,7 +1103,7 @@ async fn open_orca(project_path: String) -> Result<String, String> {
         // repo list / repo add はランタイム起動中でないと実行できないため、
         // 必ず先に orca open を実行する。失敗すると後続の repo add も失敗し、
         // 根本原因が分かりにくくなるため、ここで終了ステータスを確認して早期リターンする。
-        let open_output = Command::new(&orca)
+        let open_output = command(&orca)
             .arg("open")
             .output()
             .map_err(|e| format!("Failed to launch Orca: {}", e))?;
@@ -992,7 +1117,7 @@ async fn open_orca(project_path: String) -> Result<String, String> {
         // 未登録なら登録する (repo add は冪等だが、無駄な変更を避けるため確認してから実行)。
         let registered = is_orca_repo_registered(&project_path);
         if !registered {
-            let output = Command::new(&orca)
+            let output = command(&orca)
                 .args(["repo", "add", "--path", &project_path, "--json"])
                 .output()
                 .map_err(|e| format!("Failed to register repo to Orca: {}", e))?;
@@ -1013,6 +1138,7 @@ async fn open_orca(project_path: String) -> Result<String, String> {
         }
 
         // Orca を前面に表示する (既に起動済みでバックグラウンドの場合に前面化するため)。
+        #[cfg(target_os = "macos")]
         let _ = Command::new("open").args(["-a", "Orca"]).spawn();
 
         Ok(if registered {
@@ -1033,11 +1159,7 @@ fn open_github(project_path: String) -> Result<String, String> {
         Ok((owner, repo)) => {
             let github_url = format!("https://github.com/{}/{}", owner, repo);
 
-            std::process::Command::new("open")
-                .arg(&github_url)
-                .spawn()
-                .map(|_| format!("Opened GitHub page: {}", github_url))
-                .map_err(|e| format!("Failed to open GitHub: {}", e))
+            open_url(&github_url).map(|_| format!("Opened GitHub page: {}", github_url))
         }
         Err(e) => {
             // git remote が取得できない場合は、パスからプロジェクト名を取得してフォールバック
@@ -1049,11 +1171,8 @@ fn open_github(project_path: String) -> Result<String, String> {
             println!("Failed to get git remote info: {}, using fallback", e);
             let fallback_url = format!("https://github.com/ytyng/{}", project_name);
 
-            std::process::Command::new("open")
-                .arg(&fallback_url)
-                .spawn()
+            open_url(&fallback_url)
                 .map(|_| format!("Opened GitHub page (fallback): {}", fallback_url))
-                .map_err(|e| format!("Failed to open GitHub: {}", e))
         }
     }
 }
@@ -1066,11 +1185,7 @@ fn open_github_prs(project_path: String) -> Result<String, String> {
         Ok((owner, repo)) => {
             let github_url = format!("https://github.com/{}/{}/pulls", owner, repo);
 
-            std::process::Command::new("open")
-                .arg(&github_url)
-                .spawn()
-                .map(|_| format!("Opened GitHub PRs: {}", github_url))
-                .map_err(|e| format!("Failed to open GitHub PRs: {}", e))
+            open_url(&github_url).map(|_| format!("Opened GitHub PRs: {}", github_url))
         }
         Err(e) => {
             // git remote が取得できない場合は、パスからプロジェクト名を取得してフォールバック
@@ -1082,11 +1197,8 @@ fn open_github_prs(project_path: String) -> Result<String, String> {
             println!("Failed to get git remote info: {}, using fallback", e);
             let fallback_url = format!("https://github.com/ytyng/{}/pulls", project_name);
 
-            std::process::Command::new("open")
-                .arg(&fallback_url)
-                .spawn()
+            open_url(&fallback_url)
                 .map(|_| format!("Opened GitHub PRs (fallback): {}", fallback_url))
-                .map_err(|e| format!("Failed to open GitHub PRs: {}", e))
         }
     }
 }
@@ -1096,6 +1208,7 @@ fn open_github_prs(project_path: String) -> Result<String, String> {
 // スキャン対象ディレクトリ配下のプロジェクトルートにマッピングする。
 // ps はワークスペースパスを引数に持たず、AppleScript はアクセシビリティ権限が
 // 必要で不安定なため、lsof を採用している。
+#[cfg(unix)]
 fn get_open_vscode_paths(scan_dirs: &[PathBuf]) -> HashSet<String> {
     let mut open_paths = HashSet::new();
     // 安定版 (Visual Studio Code.app) と Insiders 版 (Visual Studio Code - Insiders.app)
@@ -1158,6 +1271,12 @@ fn get_open_vscode_paths(scan_dirs: &[PathBuf]) -> HashSet<String> {
         }
     }
     open_paths
+}
+
+// Windows には pgrep / lsof が無く、他のプロセスの cwd を読む手軽な手段も無いので、何も返さない
+#[cfg(not(unix))]
+fn get_open_vscode_paths(_scan_dirs: &[PathBuf]) -> HashSet<String> {
+    HashSet::new()
 }
 
 // VSCode で開いているプロジェクトのルートパス一覧を返す Tauri コマンド。
@@ -1334,6 +1453,13 @@ pub fn run() {
                         .store(converted, Ordering::SeqCst);
                 }
             }
+            // タスクトレイに常駐するアプリなので、タスクバーには出さない。タスクバーに無いウインドウは他のウインドウの
+            // 後ろへ回ると戻せないので、常に手前に出す (フォーカスを失えば隠れる)
+            #[cfg(not(target_os = "macos"))]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_skip_taskbar(true);
+                let _ = window.set_always_on_top(true);
+            }
             build_tray(app.handle())?;
             apply_hotkey(app.handle());
 
@@ -1390,6 +1516,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = app_handle;
             match event {
                 tauri::RunEvent::WindowEvent { label: _, event: _, .. } => {
                     // ウィンドウイベント処理
@@ -1407,6 +1535,72 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_command_takes_the_first_candidate_that_exists() {
+        // Arrange
+        let existing = std::env::current_exe().unwrap();
+        let existing = existing.to_str().unwrap();
+        let missing = std::env::temp_dir().join("development-starter-no-such-command");
+
+        // Act
+        let found = find_command(&[missing.to_str().unwrap(), existing], "fallback");
+
+        // Assert
+        assert_eq!(found, existing);
+    }
+
+    #[test]
+    fn find_command_falls_back_when_no_candidate_exists() {
+        // Arrange
+        let missing = std::env::temp_dir().join("development-starter-no-such-command");
+
+        // Act
+        let found = find_command(&[missing.to_str().unwrap()], "fallback");
+
+        // Assert
+        assert_eq!(found, "fallback");
+    }
+
+    #[test]
+    fn find_command_ignores_a_candidate_that_is_not_an_absolute_path() {
+        // Arrange: カレントディレクトリからの相対パスとして実在する候補
+        let directory = std::env::current_dir().unwrap();
+        let relative = std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .next()
+            .unwrap();
+
+        // Act
+        let found = find_command(&[&relative], "fallback");
+
+        // Assert
+        assert_eq!(found, "fallback");
+    }
+
+    // Windows では `/` で始まるパスがドライブ直下を指す。実在していても選ばない
+    #[cfg(windows)]
+    #[test]
+    fn find_command_ignores_a_unix_style_path_that_resolves_to_the_drive_root() {
+        // Arrange: カレントディレクトリからドライブ名を落としたパス (`/a/b`)。現在のドライブで実在する
+        let directory = std::env::current_dir().unwrap();
+        let drive_relative: String = directory
+            .components()
+            .filter_map(|component| match component {
+                std::path::Component::Normal(name) => Some(format!("/{}", name.to_string_lossy())),
+                _ => None,
+            })
+            .collect();
+        assert!(std::path::Path::new(&drive_relative).exists());
+
+        // Act
+        let found = find_command(&[&drive_relative], "fallback");
+
+        // Assert
+        assert_eq!(found, "fallback");
+    }
 
     #[test]
     fn encode_query_value_keeps_slashes_and_escapes_url_delimiters() {
