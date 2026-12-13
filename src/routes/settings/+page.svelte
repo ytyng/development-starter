@@ -55,12 +55,14 @@
       ["backquote", "`"],
     ]),
   ];
+  // 修飾キーの表記は OS のキーボードの刻印に合わせる (Rust 側の hotkey::ALT_LABEL / SUPER_LABEL と同じ)
+  const IS_MAC = navigator.userAgent.includes("Mac");
   const MODIFIERS: { name: "ctrl" | "alt" | "shift" | "cmd"; label: string }[] =
     [
       { name: "ctrl", label: "Ctrl" },
-      { name: "alt", label: "Option" },
+      { name: "alt", label: IS_MAC ? "Option" : "Alt" },
       { name: "shift", label: "Shift" },
-      { name: "cmd", label: "Cmd" },
+      { name: "cmd", label: IS_MAC ? "Cmd" : "Win" },
     ];
 
   const NO_HOTKEY: Combination = {
@@ -242,7 +244,7 @@
         <div class="flex flex-col gap-1">
           <div class="font-medium">Launch at login</div>
           <div class="text-xs text-gray-400">
-            Starts the app when you log in to macOS.
+            Starts the app when you log in.
           </div>
         </div>
       </label>

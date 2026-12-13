@@ -1,6 +1,9 @@
 //! メインウインドウの表示に番号を振る。
 //! 表示中だけ動く見張りが、隠した後や出し直した後のウインドウに手を出さないようにするため。
 
+// 見張りは macOS のパネルにだけ要る。他の OS では番号を消す `end` しか呼ばれない
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 #[derive(Debug, Default)]
 pub struct Showing {
     /// 最後に振った番号

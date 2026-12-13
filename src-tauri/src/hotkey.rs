@@ -13,6 +13,16 @@ pub struct Combination {
     pub cmd: bool,
 }
 
+// 修飾キーの表記は OS のキーボードの刻印に合わせる
+#[cfg(target_os = "macos")]
+pub const ALT_LABEL: &str = "Option";
+#[cfg(not(target_os = "macos"))]
+pub const ALT_LABEL: &str = "Alt";
+#[cfg(target_os = "macos")]
+pub const SUPER_LABEL: &str = "Cmd";
+#[cfg(not(target_os = "macos"))]
+pub const SUPER_LABEL: &str = "Win";
+
 /// 選んだ組み合わせを、設定ファイルに書く文字列にする
 pub fn to_text(combination: &Combination) -> String {
     let mut tokens: Vec<String> = [
@@ -46,10 +56,9 @@ pub fn parse(hotkey: &str) -> Result<Shortcut, String> {
         .parse::<Shortcut>()
         .map_err(|error| reason(&error.to_string()))?;
     if !fires_only_on_purpose(&shortcut) {
-        return Err(
-            "A hotkey needs Ctrl or Cmd (Option is enough for keys that type no character, such as Space). Otherwise it would fire while typing in other applications."
-                .to_string(),
-        );
+        return Err(format!(
+            "A hotkey needs Ctrl or {SUPER_LABEL} ({ALT_LABEL} is enough for keys that type no character, such as Space). Otherwise it would fire while typing in other applications."
+        ));
     }
     Ok(shortcut)
 }
@@ -58,9 +67,9 @@ pub fn parse(hotkey: &str) -> Result<Shortcut, String> {
 pub fn label(shortcut: &Shortcut) -> String {
     let mut tokens: Vec<String> = [
         (Modifiers::CONTROL, "Ctrl"),
-        (Modifiers::ALT, "Option"),
+        (Modifiers::ALT, ALT_LABEL),
         (Modifiers::SHIFT, "Shift"),
-        (Modifiers::SUPER, "Cmd"),
+        (Modifiers::SUPER, SUPER_LABEL),
     ]
     .iter()
     .filter(|(modifier, _)| shortcut.mods.contains(*modifier))
@@ -270,7 +279,7 @@ mod tests {
             shortcut,
             Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space)
         );
-        assert_eq!(label(&shortcut), "Ctrl+Option+Space");
+        assert_eq!(label(&shortcut), format!("Ctrl+{ALT_LABEL}+Space"));
     }
 
     #[test]
@@ -341,12 +350,18 @@ mod tests {
     #[test]
     fn the_label_spells_modifiers_as_on_a_mac_keyboard_and_drops_the_key_prefix() {
         // Act / Assert
-        assert_eq!(label(&parse("cmd+shift+a").unwrap()), "Shift+Cmd+A");
+        assert_eq!(
+            label(&parse("cmd+shift+a").unwrap()),
+            format!("Shift+{SUPER_LABEL}+A")
+        );
         assert_eq!(
             label(&parse("ctrl+alt+shift+cmd+1").unwrap()),
-            "Ctrl+Option+Shift+Cmd+1"
+            format!("Ctrl+{ALT_LABEL}+Shift+{SUPER_LABEL}+1")
         );
-        assert_eq!(label(&parse("alt+arrowup").unwrap()), "Option+ArrowUp");
+        assert_eq!(
+            label(&parse("alt+arrowup").unwrap()),
+            format!("{ALT_LABEL}+ArrowUp")
+        );
         assert_eq!(label(&parse("f5").unwrap()), "F5");
     }
 }

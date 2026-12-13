@@ -1,4 +1,5 @@
-//! メインウインドウをマウスカーソルのあるモニターに置く位置を計算する。座標はすべて左上原点の point。
+//! メインウインドウをマウスカーソルのあるモニターに置く位置を計算する。座標はすべて左上原点で、
+//! 単位は呼び出し側が揃える (macOS は point、Windows は物理ピクセル)。
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -11,6 +12,7 @@ pub struct Rect {
 impl Rect {
     /// AppKit の矩形 (左下原点・y 上向き) を、メイン画面の高さ `primary_height` を基準に左上原点へ直す。
     /// tao もメイン画面の高さで同じ変換をしているので、ウインドウの座標と揃う
+    #[cfg(any(target_os = "macos", test))]
     pub fn from_appkit(x: f64, y: f64, width: f64, height: f64, primary_height: f64) -> Rect {
         Rect {
             x,

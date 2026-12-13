@@ -16,6 +16,8 @@
     projects: ProjectItem[];
   }
 
+  const altLabel = navigator.userAgent.includes("Mac") ? "Option" : "Alt";
+
   let appData = $state<AppData | null>(null);
   // VSCode で現在開いているプロジェクトのルートパス集合。
   // 一覧描画をブロックしないよう、描画後に非同期で取得して色付けに使う。
@@ -836,7 +838,7 @@
         <span class="tip">↑↓: Navigate</span>
         <span class="tip">Enter: Orca</span>
         <span class="tip">Shift+Enter: VSCode</span>
-        <span class="tip">Option+Enter: Beckwell</span>
+        <span class="tip">{altLabel}+Enter: Beckwell</span>
         <span class="tip">Ctrl+O: Orca</span>
         <span class="tip">Ctrl+V: VSCode</span>
         <span class="tip">Ctrl+B: Beckwell</span>
