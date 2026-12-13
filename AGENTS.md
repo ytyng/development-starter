@@ -57,6 +57,16 @@ margin_percent: 10
 
 1024x1024 基準画像から sips でリサイズして各サイズを生成し、iconutil で .icns ファイルを作成。
 
+Windows 用の `src-tauri/icons/icon.ico` (exe・タスクバー・タスクトレイ) は `margin_percent: 0` で作る。
+Windows は余白を足さないので、余白があるとアイコンが小さく見える。
+
+```bash
+URL=$(ytyng-media-cli get_icon_creator_url --pictogram=code --background-color="#4a6b5a" --pictogram-color="#ffffff" --size=1024 --margin-percent=0 | tail -1)
+curl -fsSL "$URL" -o /tmp/development-starter-icon-windows.png
+npx tauri icon /tmp/development-starter-icon-windows.png -o /tmp/development-starter-icons-windows
+cp /tmp/development-starter-icons-windows/icon.ico src-tauri/icons/
+```
+
 トレイのアイコンは `src-tauri/icons/tray-template.svg` (アプリアイコンと同じ `< >`) から作る。黒と透明だけのテンプレート画像。
 
 ```bash
