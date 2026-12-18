@@ -16,6 +16,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 mod config;
 mod hotkey;
 #[cfg(target_os = "macos")]
+mod orca_rpc;
+#[cfg(target_os = "macos")]
 mod panel;
 mod placement;
 mod settings;
@@ -973,6 +975,17 @@ fn get_orca_command() -> String {
     return "orca".to_string();
 }
 
+// 最後に出力があったターミナル = 直近に使っていたものを選ぶ
+fn latest_connected_terminal(terminals: &serde_json::Value) -> Option<String> {
+    terminals
+        .as_array()?
+        .iter()
+        .filter(|t| t["connected"].as_bool() == Some(true))
+        .max_by_key(|t| t["lastOutputAt"].as_u64().unwrap_or(0))?["handle"]
+        .as_str()
+        .map(|s| s.to_string())
+}
+
 // Orca の UI でプロジェクトのワークツリーをアクティブにする。
 // Orca CLI にはワークツリーを直接選択するコマンドが無いが、`terminal switch` は
 // そのターミナルが属するワークツリーへ UI を遷移させる (応答の navigated: true)。
@@ -989,18 +1002,7 @@ fn activate_orca_worktree(orca: &str, project_path: &str) -> Result<(), String> 
     if json["ok"].as_bool() != Some(true) {
         return Err(format!("orca terminal list failed: {}", json["error"]));
     }
-    // 最後に出力があったターミナル = 直近に使っていたものを前面に出す
-    let handle = json["result"]["terminals"]
-        .as_array()
-        .and_then(|terminals| {
-            terminals
-                .iter()
-                .filter(|t| t["connected"].as_bool() == Some(true))
-                .max_by_key(|t| t["lastOutputAt"].as_u64().unwrap_or(0))
-        })
-        .and_then(|t| t["handle"].as_str())
-        .map(|s| s.to_string());
-    let Some(handle) = handle else {
+    let Some(handle) = latest_connected_terminal(&json["result"]["terminals"]) else {
         let output = command(orca)
             .args(["terminal", "create", "--worktree", &selector, "--focus", "--json"])
             .output()
@@ -1079,11 +1081,204 @@ fn is_orca_repo_registered(project_path: &str) -> bool {
     stdout.contains(&format!("\"{}\"", project_path))
 }
 
+// Orca を起動し、ランタイムが応答するまで待つ (起動済みなら即座に返る)。
+// 失敗すると後続の repo add も失敗して根本原因が分かりにくくなるので、終了ステータスを見て止める。
+fn launch_orca(orca: &str) -> Result<(), String> {
+    let output = command(orca)
+        .arg("open")
+        .output()
+        .map_err(|e| format!("Failed to launch Orca: {}", e))?;
+    if !output.status.success() {
+        return Err(format!(
+            "orca open failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(())
+}
+
+fn add_orca_repo(orca: &str, project_path: &str) -> Result<(), String> {
+    let output = command(orca)
+        .args(["repo", "add", "--path", project_path, "--json"])
+        .output()
+        .map_err(|e| format!("Failed to register repo to Orca: {}", e))?;
+    if !output.status.success() {
+        return Err(format!(
+            "orca repo add failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(())
+}
+
+// CLI だけで、起動済みの Orca にプロジェクトを開かせる。戻り値は、元から登録済みだったか
+fn open_orca_project_with_cli(orca: &str, project_path: &str) -> Result<bool, String> {
+    // 未登録なら登録する (repo add は冪等だが、無駄な変更を避けるため確認してから実行)。
+    let registered = is_orca_repo_registered(project_path);
+    if !registered {
+        add_orca_repo(orca, project_path)?;
+    }
+    // 前面化と並び替えは補助的な処理なので、失敗しても Orca の起動自体は成功扱いにする。
+    if let Err(e) = activate_orca_worktree(orca, project_path) {
+        eprintln!("{}", e);
+    }
+    if let Err(e) = move_orca_project_to_top(orca, project_path) {
+        eprintln!("{}", e);
+    }
+    Ok(registered)
+}
+
+#[cfg(target_os = "macos")]
+fn list_orca_repos_with_rpc() -> Result<(orca_rpc::Client, serde_json::Value), String> {
+    let client = orca_rpc::Client::load()?;
+    let repos = client.call("repo.list", serde_json::json!({}))?;
+    Ok((client, repos))
+}
+
+// open_orca_project_with_cli と同じことを RPC で行う。
+// 途中の RPC が失敗したら、その段だけ CLI でやり直す (Orca の更新で RPC が変わった時のため)。
+// ただし terminal.focus / create は送った後の失敗でやり直すと、ターミナルが二重にできうるのでやり直さない
+#[cfg(target_os = "macos")]
+fn open_orca_project_with_rpc(
+    client: &orca_rpc::Client,
+    repos: &serde_json::Value,
+    orca: &str,
+    project_path: &str,
+) -> Result<bool, String> {
+    let registered = orca_rpc::repo_is_registered(repos, project_path);
+    if !registered {
+        if let Err(e) = client.call("repo.add", serde_json::json!({ "path": project_path })) {
+            eprintln!("{}; retrying with the orca CLI", e);
+            add_orca_repo(orca, project_path)?;
+        }
+    }
+    if let Err(e) = activate_orca_worktree_with_rpc(client, orca, project_path) {
+        eprintln!("{}", e);
+    }
+    if let Err(e) = move_orca_project_to_top_with_rpc(client, project_path) {
+        eprintln!("{}; retrying with orca-recently", e);
+        if let Err(e) = move_orca_project_to_top(orca, project_path) {
+            eprintln!("{}", e);
+        }
+    }
+    Ok(registered)
+}
+
+// activate_orca_worktree の RPC 版
+#[cfg(target_os = "macos")]
+fn activate_orca_worktree_with_rpc(
+    client: &orca_rpc::Client,
+    orca: &str,
+    project_path: &str,
+) -> Result<(), String> {
+    let selector = format!("path:{}", project_path);
+    let listed = match client.call(
+        "terminal.list",
+        serde_json::json!({ "worktree": selector, "includeVisualLayouts": false }),
+    ) {
+        Ok(listed) => listed,
+        Err(e) => {
+            eprintln!("{}; retrying with the orca CLI", e);
+            return activate_orca_worktree(orca, project_path);
+        }
+    };
+    // 形が変わった一覧を「ターミナルが無い」と読むと、開くたびにターミナルを作ってしまう
+    if !listed["terminals"].is_array() {
+        eprintln!("terminal.list returned no terminals array; retrying with the orca CLI");
+        return activate_orca_worktree(orca, project_path);
+    }
+    let Some(handle) = latest_connected_terminal(&listed["terminals"]) else {
+        let created = client.call(
+            "terminal.create",
+            serde_json::json!({ "worktree": selector, "focus": true, "presentation": "focused" }),
+        )?;
+        if created["terminal"]["handle"].as_str().is_none() {
+            return Err(format!("terminal.create returned no handle: {}", created));
+        }
+        return Ok(());
+    };
+    let focused = client.call(
+        "terminal.focus",
+        serde_json::json!({ "terminal": handle, "navigation": "host" }),
+    )?;
+    if focused["focus"]["navigated"].as_bool() != Some(true) {
+        return Err(format!("terminal.focus did not navigate: {}", focused));
+    }
+    Ok(())
+}
+
+// move_orca_project_to_top (orca-recently) の RPC 版。
+// Orca が知らない項目は黙って捨てられうるので、書いた値が読めるかまで確かめる
+#[cfg(target_os = "macos")]
+fn move_orca_project_to_top_with_rpc(
+    client: &orca_rpc::Client,
+    project_path: &str,
+) -> Result<(), String> {
+    let selector = format!("path:{}", project_path);
+    let stamp = orca_rpc::now_millis();
+    client.call(
+        "worktree.set",
+        serde_json::json!({ "worktree": selector, "lastActivityAt": stamp }),
+    )?;
+    let shown = client.call("worktree.show", serde_json::json!({ "worktree": selector }))?;
+    let actual = shown["worktree"]["lastActivityAt"].as_u64();
+    if actual != Some(stamp) {
+        return Err(format!(
+            "worktree.set did not update lastActivityAt: {:?}, expected {}",
+            actual, stamp
+        ));
+    }
+    Ok(())
+}
+
+// macOS の Orca はウインドウを全部閉じても動き続け、RPC にも答える。その間に terminal.focus を送ると失敗し、
+// 後の `open -a Orca` で開いたウインドウには前のワークツリーが出る。そこで `orca open` と同じく
+// ウインドウが出ているかを見て、出ていなければ `orca open` に出させる
+#[cfg(target_os = "macos")]
+fn orca_window_is_available(client: &orca_rpc::Client) -> bool {
+    match client.call("status.get", serde_json::Value::Null) {
+        Ok(status) => orca_rpc::desktop_window_is_available(&status),
+        Err(e) => {
+            eprintln!("{}", e);
+            false
+        }
+    }
+}
+
+// 起動済みの Orca へは CLI を使わずソケットへ直接 RPC を送る (CLI は 1 回 0.6〜1.5 秒かかる)。
+// 応答が無ければ Orca を起動してもう一度試し、それでも RPC が使えなければ CLI で行う。
+#[cfg(target_os = "macos")]
+fn open_orca_project(orca: &str, project_path: &str) -> Result<bool, String> {
+    match list_orca_repos_with_rpc() {
+        Ok((client, repos)) => {
+            if !orca_window_is_available(&client) {
+                launch_orca(orca)?;
+            }
+            return open_orca_project_with_rpc(&client, &repos, orca, project_path);
+        }
+        Err(e) => eprintln!("Orca runtime did not respond ({}); launching Orca", e),
+    }
+    launch_orca(orca)?;
+    match list_orca_repos_with_rpc() {
+        Ok((client, repos)) => open_orca_project_with_rpc(&client, &repos, orca, project_path),
+        Err(e) => {
+            eprintln!("Orca RPC failed ({}); falling back to the orca CLI", e);
+            open_orca_project_with_cli(orca, project_path)
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_orca_project(orca: &str, project_path: &str) -> Result<bool, String> {
+    launch_orca(orca)?;
+    open_orca_project_with_cli(orca, project_path)
+}
+
 // Orca でプロジェクトを開く。
 // Orca には「特定リポジトリのウインドウを開く」CLI コマンドが無いため、
-// (1) Orca アプリを起動してランタイムを待ち、(2) 未登録なら repo add で登録し、
+// (1) Orca が動いていなければ起動してランタイムを待ち、(2) 未登録なら登録し、
 // (3) ワークツリーをアクティブにして Recent 順の先頭に移動し、(4) Orca を前面に出す、
-// という流れで対応する。
+// という流れで対応する (open_orca_project)。
 // orca open や repo list/add は外部プロセス呼び出しでブロックしうるため、
 // async コマンドにして spawn_blocking で専用スレッドに逃がす。
 #[tauri::command]
@@ -1099,43 +1294,7 @@ async fn open_orca(project_path: String) -> Result<String, String> {
             return Err(format!("Not a git repository: {}", project_path));
         }
 
-        // Orca を起動し、ランタイムが応答するまで待つ (起動済みなら即座に返る)。
-        // repo list / repo add はランタイム起動中でないと実行できないため、
-        // 必ず先に orca open を実行する。失敗すると後続の repo add も失敗し、
-        // 根本原因が分かりにくくなるため、ここで終了ステータスを確認して早期リターンする。
-        let open_output = command(&orca)
-            .arg("open")
-            .output()
-            .map_err(|e| format!("Failed to launch Orca: {}", e))?;
-        if !open_output.status.success() {
-            return Err(format!(
-                "orca open failed: {}",
-                String::from_utf8_lossy(&open_output.stderr)
-            ));
-        }
-
-        // 未登録なら登録する (repo add は冪等だが、無駄な変更を避けるため確認してから実行)。
-        let registered = is_orca_repo_registered(&project_path);
-        if !registered {
-            let output = command(&orca)
-                .args(["repo", "add", "--path", &project_path, "--json"])
-                .output()
-                .map_err(|e| format!("Failed to register repo to Orca: {}", e))?;
-            if !output.status.success() {
-                return Err(format!(
-                    "orca repo add failed: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                ));
-            }
-        }
-
-        // 前面化と並び替えは補助的な処理なので、失敗しても Orca の起動自体は成功扱いにする。
-        if let Err(e) = activate_orca_worktree(&orca, &project_path) {
-            eprintln!("{}", e);
-        }
-        if let Err(e) = move_orca_project_to_top(&orca, &project_path) {
-            eprintln!("{}", e);
-        }
+        let registered = open_orca_project(&orca, &project_path)?;
 
         // Orca を前面に表示する (既に起動済みでバックグラウンドの場合に前面化するため)。
         #[cfg(target_os = "macos")]
@@ -1615,5 +1774,29 @@ mod tests {
             encoded,
             "/Users/me/my%20project%26x%3D1%23top/%E6%97%A5%E6%9C%AC"
         );
+    }
+
+    #[test]
+    fn latest_connected_terminal_picks_the_connected_one_with_the_latest_output() {
+        // Arrange
+        let terminals = serde_json::json!([
+            {"handle": "recent", "connected": true, "lastOutputAt": 200},
+            {"handle": "closed", "connected": false, "lastOutputAt": 300},
+            {"handle": "old", "connected": true, "lastOutputAt": 100}
+        ]);
+        // Act
+        let handle = latest_connected_terminal(&terminals);
+        // Assert
+        assert_eq!(handle.as_deref(), Some("recent"));
+    }
+
+    #[test]
+    fn latest_connected_terminal_is_none_without_a_connected_terminal() {
+        // Arrange
+        let terminals = serde_json::json!([{"handle": "closed", "connected": false}]);
+        // Act
+        let handle = latest_connected_terminal(&terminals);
+        // Assert
+        assert_eq!(handle, None);
     }
 }

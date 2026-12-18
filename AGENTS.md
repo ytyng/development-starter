@@ -29,6 +29,7 @@ development-starter/
 ├── src-tauri/              # Tauri バックエンド
 │   ├── src/
 │   │   ├── lib.rs         # メインロジック
+│   │   ├── orca_rpc.rs    # Orca のランタイムのソケットへの RPC (macOS)
 │   │   ├── panel.rs       # メインウインドウを NSPanel にする (macOS)
 │   │   ├── showing.rs     # 表示中のキー入力の見張りの判定
 │   │   ├── settings.rs    # 設定ファイルの読み書き
@@ -147,7 +148,7 @@ Hotkey と Show on launch は `~/Library/Application Support/<identifier>/settin
 
 - `get_projects`: ワークスペースフォルダをスキャンしてプロジェクト一覧を取得
 - `open_vscode`: VSCode でプロジェクトを開く
-- `open_orca`: Orca でプロジェクトを開く (未登録なら `orca repo add` で登録し、ワークツリーをアクティブにして `~/home-files/bin/orca-recently` で Recent 順の先頭に移動する)
+- `open_orca`: Orca でプロジェクトを開く (未登録なら登録し、ワークツリーをアクティブにして Recent 順の先頭に移動する。macOS では「Orca を開く処理」の節のとおり RPC で行う)
 - `open_beckwell`: `beckwell <dir>` でそのディレクトリのチャットタブを開く
 - `open_claude_desktop`: `claude://code/new?folder=<dir>` を開く
 - `open_codex`: `codex://threads/new?path=<dir>` を開く (ChatGPT.app が codex:// を持つ)
@@ -221,7 +222,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 npm run check
 ```
 
-Rust の単体テストは、設定ファイルの読み書き・ホットキーの文字列・表示中の見張りの判定・ウインドウを置く位置を対象にしている。
+Rust の単体テストは、設定ファイルの読み書き・ホットキーの文字列・表示中の見張りの判定・ウインドウを置く位置・Orca への RPC の送受信を対象にしている。
 画面の動作は実機で確認する。
 
 ### 実機での検証
@@ -290,6 +291,26 @@ Windows で無効な機能:
 
 設定のコマンド (`set_hotkey` など) は例外で、同期コマンドのままにしている。保存するのは小さいローカルファイルで、
 別スレッドへ逃がすと、メインスレッドで読み書きしているホットキーの登録状態 (`HotkeyState`) と競合する。
+
+### Orca を開く処理
+
+`orca` CLI は呼ぶたびに Electron / Node を起動するので、1 回 0.6〜1.5 秒かかる。CLI を順に 5〜6 回呼ぶと 4 秒ほどになる。
+そこで macOS では、CLI が内部で使っているランタイムのソケットへ直接 RPC を送る (`orca_rpc.rs`)。1 回数 ms で返る。
+
+- ソケットと認証トークンは `~/Library/Application Support/orca/orca-runtime.json` から読む (`ORCA_USER_DATA_PATH` があればその下)。
+  ソケットのあるディレクトリが自分のものでない、または自分以外に何かの権限 (読み・書き・実行) がある時は、トークンを送らない。
+  ソケットが `/tmp/.orca-daemon-<uid>/<hash>/` に移されている時は、CLI と同じく 2 段とも確かめる
+- 1 行 1 JSON (`{id, authToken, method, params}`)。応答の前に `_keepalive` の行が来ることがある。1 リクエストごとに接続する
+- 使う RPC: `repo.list` / `status.get` / `repo.add` / `terminal.list` / `terminal.focus` / `terminal.create` / `worktree.set` / `worktree.show`。
+  CLI のサブコマンドとの対応は `Orca.app/Contents/Resources/app.asar.unpacked/out/cli` で確かめられる (`terminal switch` は `terminal.focus`)
+- Recent 順の先頭への移動は `worktree.set` で `lastActivityAt` を今にする。Orca が知らない項目は黙って捨てられうるので、`worktree.show` で読み直して確かめる
+- メタデータが読めない・ソケットを信用できない・`repo.list` に応答が無い時は、`orca open` で Orca を起動してもう一度試す。それでも RPC が使えなければ、CLI だけの手順で行う
+- 応答があっても、`status.get` の `desktopWindowStatus` が `available` でなければ `orca open` を呼ぶ。macOS の Orca はウインドウを全部閉じても動き続け、
+  その間は `terminal.focus` が失敗して、前のワークツリーが出る。`orca open` はウインドウを出させて、`available` になるまで待つ
+- 途中の RPC が失敗したら、その段だけ CLI (`orca repo add` / `orca terminal ...` / `orca-recently`) でやり直す。RPC は公開された API ではなく、Orca の更新で変わりうるため。
+  ただし `terminal.focus` / `terminal.create` は送った後の失敗でやり直すとターミナルが二重にできうるので、やり直さない
+- Orca が起動していない時は Orca の起動を待つので速くならない
+- Windows は CLI だけで行う
 
 ### GUI 起動時の PATH には Homebrew が無い
 
