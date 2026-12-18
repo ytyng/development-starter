@@ -310,6 +310,7 @@ Windows で無効な機能:
 - 途中の RPC が失敗したら、その段だけ CLI (`orca repo add` / `orca terminal ...` / `orca-recently`) でやり直す。RPC は公開された API ではなく、Orca の更新で変わりうるため。
   ただし `terminal.focus` / `terminal.create` は送った後の失敗でやり直すとターミナルが二重にできうるので、やり直さない
 - Orca が起動していない時は Orca の起動を待つので速くならない
+- 検証で `ORCA_USER_DATA_PATH` を変えない。`orca` CLI もこれを読むので、`orca open` がそのディレクトリを新しいプロファイルにして 2 つ目の Orca を起動する
 - Windows は CLI だけで行う
 
 ### GUI 起動時の PATH には Homebrew が無い
