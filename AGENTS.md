@@ -56,7 +56,16 @@ size: 1024
 margin_percent: 10
 ```
 
-1024x1024 基準画像から sips でリサイズして各サイズを生成し、iconutil で .icns ファイルを作成。
+macOS 用の `icon.icns` / `Assets.car` / `IconInfo.plist` は、app-icon-sizing スキルの `macos-icon.swift` で作る
+(Xcode と `rsvg-convert` が要る)。`iconutil` や `tauri icon` の `icon.icns` は使わない。`Assets.car` を同梱しないと、
+macOS 27 の小さい一覧 (システム設定など) でアイコンが明るい台座の中に縮んで出る。
+
+- `src-tauri/icons/source/mac-large.png`: 上の設定で作った 1024x1024 の基準画像
+- `src-tauri/icons/source/app-icon-small.svg`: 16pt / 32pt (@1x) 用。背景を端まで広げ、図柄を大きくしている
+
+```bash
+ICON_SKILL=~/.claude/skills/app-icon-sizing scripts/build-macos-icon.sh
+```
 
 Windows 用の `src-tauri/icons/icon.ico` (exe・タスクバー・タスクトレイ) は `margin_percent: 0` で作る。
 Windows は余白を足さないので、余白があるとアイコンが小さく見える。
