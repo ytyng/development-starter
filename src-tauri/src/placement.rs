@@ -1,5 +1,6 @@
-//! メインウインドウをマウスカーソルのあるモニターに置く位置を計算する。座標はすべて左上原点で、
-//! 単位は呼び出し側が揃える (macOS は point、Windows は物理ピクセル)。
+//! Computes where to place the main window on the monitor with the mouse cursor. All coordinates
+//! have their origin at the top left, and the caller keeps the units consistent (points on macOS,
+//! physical pixels on Windows).
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -10,8 +11,10 @@ pub struct Rect {
 }
 
 impl Rect {
-    /// AppKit の矩形 (左下原点・y 上向き) を、メイン画面の高さ `primary_height` を基準に左上原点へ直す。
-    /// tao もメイン画面の高さで同じ変換をしているので、ウインドウの座標と揃う
+    /// Converts an AppKit rectangle (origin at the bottom left, y pointing up) to an origin at the
+    /// top left, based on the height of the main screen `primary_height`.
+    /// tao does the same conversion with the height of the main screen, so it matches the window's
+    /// coordinates
     #[cfg(any(target_os = "macos", test))]
     pub fn from_appkit(x: f64, y: f64, width: f64, height: f64, primary_height: f64) -> Rect {
         Rect {
@@ -22,7 +25,8 @@ impl Rect {
         }
     }
 
-    /// 右端・下端を含まない。隣り合うモニターの境界上の点は右・下のモニターに入る
+    /// The right and bottom edges are excluded. A point on the border between adjacent monitors
+    /// belongs to the right or lower monitor
     fn contains(self, (x, y): (f64, f64)) -> bool {
         self.x <= x && x < self.x + self.width && self.y <= y && y < self.y + self.height
     }
@@ -37,7 +41,7 @@ impl Rect {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 
-    /// 点から矩形までの距離の 2 乗。内側なら 0
+    /// The square of the distance from the point to the rectangle. 0 if inside
     fn distance_squared(self, (x, y): (f64, f64)) -> f64 {
         let dx = (self.x - x).max(x - (self.x + self.width)).max(0.0);
         let dy = (self.y - y).max(y - (self.y + self.height)).max(0.0);
@@ -48,11 +52,11 @@ impl Rect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Monitor {
     pub bounds: Rect,
-    /// メニューバーと Dock を除いた領域
+    /// The area excluding the menu bar and the Dock
     pub work_area: Rect,
 }
 
-/// 点を含むモニター。どれにも含まれなければ最も近いモニター
+/// The monitor containing the point. If none contains it, the nearest monitor
 fn monitor_at(monitors: &[Monitor], point: (f64, f64)) -> Option<usize> {
     if let Some(index) = monitors
         .iter()
@@ -71,8 +75,9 @@ fn monitor_at(monitors: &[Monitor], point: (f64, f64)) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-/// ウインドウが属するモニター。AppKit の NSWindow.screen と同じく、重なる面積が最も大きいモニター。
-/// どのモニターとも重ならなければ、中心に最も近いモニター
+/// The monitor the window belongs to. As with AppKit's NSWindow.screen, the monitor with the
+/// largest overlapping area.
+/// If it overlaps no monitor, the monitor nearest to its center
 fn window_monitor(monitors: &[Monitor], window: Rect) -> Option<usize> {
     let (index, area) = monitors
         .iter()
@@ -86,10 +91,12 @@ fn window_monitor(monitors: &[Monitor], window: Rect) -> Option<usize> {
     }
 }
 
-/// ウインドウを動かす先のフレーム。動かさなくてよい場合は `None`。
+/// The frame to move the window to. `None` if it does not need to move.
 ///
-/// ウインドウがすでにカーソルのモニターに属していれば、ユーザーが置いた位置を保つため動かさない。
-/// 別のモニターにあれば、カーソルのモニターの作業領域の中央に置く。作業領域より大きい軸は作業領域の大きさに詰める。
+/// If the window already belongs to the cursor's monitor, it is not moved, to keep the position the
+/// user put it in.
+/// If it is on another monitor, it is placed at the center of the work area of the cursor's
+/// monitor. An axis larger than the work area is shrunk to the size of the work area.
 pub fn place(monitors: &[Monitor], cursor: (f64, f64), window: Rect) -> Option<Rect> {
     let target = monitor_at(monitors, cursor)?;
     if window_monitor(monitors, window) == Some(target) {
@@ -131,7 +138,7 @@ mod tests {
         }
     }
 
-    /// 内蔵ディスプレイ (メイン) の右に外部ディスプレイ
+    /// An external display to the right of the built-in display (main)
     fn builtin_and_external() -> [Monitor; 2] {
         [
             monitor(rect(0.0, 0.0, 1512.0, 982.0), 32.0),
@@ -169,7 +176,8 @@ mod tests {
 
     #[test]
     fn judges_the_window_by_the_largest_overlap() {
-        // Arrange: 左端は内蔵ディスプレイにはみ出しているが、大半は外部ディスプレイにある
+        // Arrange: the left edge sticks out onto the built-in display, but most of it is on the
+        // external display
         let monitors = builtin_and_external();
         let window = rect(1400.0, 50.0, 600.0, 700.0);
 
@@ -184,7 +192,8 @@ mod tests {
 
     #[test]
     fn monitor_with_negative_coordinates_on_the_left() {
-        // Arrange: 外部ディスプレイがメインで、内蔵ディスプレイがその左 (負の座標) にある
+        // Arrange: the external display is the main one, and the built-in display is to its left
+        // (negative coordinates)
         let monitors = [
             monitor(rect(0.0, 0.0, 1920.0, 1080.0), 24.0),
             monitor(rect(-1512.0, 98.0, 1512.0, 982.0), 32.0),
@@ -202,7 +211,7 @@ mod tests {
 
     #[test]
     fn cursor_outside_every_monitor_uses_the_nearest_one() {
-        // Arrange: 外部ディスプレイの下端より下で、どのモニターにも入っていない
+        // Arrange: below the bottom edge of the external display, not inside any monitor
         let monitors = builtin_and_external();
         let window = rect(100.0, 100.0, 600.0, 700.0);
 
@@ -218,7 +227,8 @@ mod tests {
 
     #[test]
     fn window_mostly_on_another_monitor_is_moved_even_if_its_center_is_here() {
-        // Arrange: 下にずれた右のモニター。ウインドウの中心 (1950, 520) は右にあるが、大半は左にある
+        // Arrange: a right monitor shifted down. The window's center (1950, 520) is on the right,
+        // but most of it is on the left
         let monitors = [
             monitor(rect(0.0, 0.0, 1920.0, 1080.0), 24.0),
             monitor(rect(1920.0, 500.0, 1280.0, 720.0), 0.0),
@@ -269,8 +279,10 @@ mod tests {
 
     #[test]
     fn from_appkit_flips_by_the_primary_screen_height() {
-        // Arrange: メイン画面 (高さ 982) の右に、下端を 98 pt 下げて置いた高さ 1080 の画面。
-        // AppKit では原点がメイン画面の左下なので、この画面の origin.y は -98
+        // Arrange: a screen 1080 high to the right of the main screen (982 high), with its bottom
+        // edge 98 pt lower.
+        // In AppKit the origin is the bottom left of the main screen, so this screen's origin.y is
+        // -98
         let primary_height = 982.0;
 
         // Act

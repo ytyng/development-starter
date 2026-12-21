@@ -18,7 +18,7 @@
     launch_at_login: boolean;
   }
 
-  // キーの選択肢。value は Rust の hotkey::combination が返すキーの名前と同じ
+  // The key choices. The value is the same as the key name that Rust's hotkey::combination returns
   const NO_KEY = "";
   const named = (pairs: [string, string][]) =>
     pairs.map(([value, label]) => ({ value, label }));
@@ -55,7 +55,8 @@
       ["backquote", "`"],
     ]),
   ];
-  // 修飾キーの表記は OS のキーボードの刻印に合わせる (Rust 側の hotkey::ALT_LABEL / SUPER_LABEL と同じ)
+  // The modifier key names follow the legends on the OS's keyboards (the same as hotkey::ALT_LABEL
+  // / SUPER_LABEL on the Rust side)
   const IS_MAC = navigator.userAgent.includes("Mac");
   const MODIFIERS: { name: "ctrl" | "alt" | "shift" | "cmd"; label: string }[] =
     [
@@ -75,8 +76,8 @@
 
   let settings = $state<SettingsView | null>(null);
   let error = $state<string | null>(null);
-  // 選んでいる途中の組み合わせ。Apply を押すまで反映しない。
-  // 選ぶたびに反映すると、途中の組み合わせがホットキーとして登録されてしまう
+  // The combination being chosen. It is not applied until Apply is pressed.
+  // Applying on every choice would register the combinations in between as the hotkey
   let chosen = $state<Combination>({ ...NO_HOTKEY });
 
   function combinationOf(view: SettingsView): Combination {
@@ -93,20 +94,23 @@
         a.shift === b.shift &&
         a.cmd === b.cmd));
 
-  // 登録できなかった時 (他のアプリが使っていた等) は、同じ組み合わせのままでも Apply でやり直せるようにする
+  // When it could not be registered (another app was using it, etc.), allow retrying with Apply
+  // even with the same combination
   let changed = $derived(
     settings !== null &&
       (!same(chosen, combinationOf(settings)) ||
         settings.hotkey_problem !== null),
   );
-  // 設定ファイルを手で書いて、選択肢に無いキーを使っている場合も選べるようにする
+  // Also allow choosing it when the settings file was written by hand and uses a key that is not
+  // among the choices
   let keys = $derived(
     chosen.key === NO_KEY || KEYS.some((key) => key.value === chosen.key)
       ? KEYS
       : [...KEYS, { value: chosen.key, label: chosen.key }],
   );
 
-  // 設定を変えるコマンドを呼び、返ってきた今の設定を表示する。変えられたら true
+  // Calls a command that changes a setting and shows the current settings it returns. true if it
+  // could be changed
   async function apply(command: string, args: Record<string, unknown> = {}) {
     try {
       settings = await invoke<SettingsView>(command, args);
@@ -125,7 +129,8 @@
     }
   }
 
-  // チェックボックスは押した時点で見た目が変わるので、変えられなかった時は設定の値へ戻す
+  // A checkbox changes its look as soon as it is clicked, so when the setting could not be changed,
+  // put it back to the setting's value
   async function toggle(
     input: HTMLInputElement,
     command: string,
@@ -137,7 +142,8 @@
     }
   }
 
-  // 今の設定を読み、選びかけの組み合わせを捨てて今のホットキーに合わせる
+  // Reads the current settings, throws away a half-chosen combination and matches the current
+  // hotkey
   async function load() {
     if ((await apply("get_settings")) && settings) {
       chosen = combinationOf(settings);
@@ -146,7 +152,7 @@
 
   onMount(() => {
     load();
-    // このウインドウは閉じても隠れるだけでページが残るので、開き直された時に読み直す
+    // Closing this window only hides it and the page remains, so reload when it is opened again
     listen("settings-shown", load);
   });
 </script>

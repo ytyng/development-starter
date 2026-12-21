@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
-/// スキャン対象のディレクトリ設定
+/// Settings for the directories to scan
 pub struct DirectoryConfig;
 
-/// ホームディレクトリ。Windows は HOME を持たない (Git Bash から起動した時だけ入っている) ので USERPROFILE を読む
+/// The home directory. Windows has no HOME (it is set only when launched from Git Bash), so read
+/// USERPROFILE
 pub fn home_dir() -> PathBuf {
     #[cfg(windows)]
     const VARIABLE: &str = "USERPROFILE";
@@ -13,17 +14,17 @@ pub fn home_dir() -> PathBuf {
 }
 
 impl DirectoryConfig {
-    /// workspace 内をスキャンするディレクトリパス
+    /// Directory paths to scan in workspace
     pub fn get_workspace_scan_dirs() -> Vec<PathBuf> {
         vec![home_dir().join("workspace")]
     }
 
-    /// home-files 内をスキャンするディレクトリパス
+    /// Directory paths to scan in home-files
     pub fn get_home_files_scan_dirs() -> Vec<PathBuf> {
         vec![home_dir().join("home-files")]
     }
 
-    /// スキャン対象ディレクトリをすべて結合して返す
+    /// Returns all the directories to scan, joined
     pub fn get_all_scan_dirs() -> Vec<PathBuf> {
         let mut dirs = Self::get_workspace_scan_dirs();
         dirs.extend(Self::get_home_files_scan_dirs());

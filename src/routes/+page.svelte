@@ -19,8 +19,9 @@
   const altLabel = navigator.userAgent.includes("Mac") ? "Option" : "Alt";
 
   let appData = $state<AppData | null>(null);
-  // VSCode で現在開いているプロジェクトのルートパス集合。
-  // 一覧描画をブロックしないよう、描画後に非同期で取得して色付けに使う。
+  // The set of root paths of the projects currently open in VSCode.
+  // So as not to block drawing the list, it is fetched asynchronously after drawing and used for
+  // coloring.
   let openPaths = $state<Set<string>>(new Set());
   let error = $state<string | null>(null);
   let searchQuery = $state("");
@@ -28,12 +29,12 @@
   let filteredProjects = $state<ProjectItem[]>([]);
   let debounceTimer: number | null = null;
 
-  // 記号を除去して正規化する関数
+  // Function that removes symbols and normalizes
   function normalizeString(str: string): string {
     return str.toLowerCase().replace(/[-_\s.]/g, "");
   }
 
-  // フィルタリング処理を実行する関数
+  // Function that runs the filtering
   function performSearch() {
     if (!appData) {
       filteredProjects = [];
@@ -43,7 +44,7 @@
       filteredProjects = appData.projects;
     } else {
       const normalizedQuery = normalizeString(searchQuery);
-      // 前方一致を優先し、次に部分一致
+      // Prefer prefix matches, then substring matches
       const exactMatches = appData.projects.filter((p) =>
         normalizeString(p.name).startsWith(normalizedQuery),
       );
@@ -59,7 +60,7 @@
     }
   }
 
-  // 検索入力時のデバウンスハンドラ
+  // Debounce handler for search input
   function handleSearchInput() {
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
@@ -70,18 +71,18 @@
     }, 100);
   }
 
-  // 検索欄をクリアする関数
+  // Function that clears the search field
   function clearSearch() {
     searchQuery = "";
     selectedIndex = 0;
     performSearch();
   }
 
-  // キーボードイベントハンドラ
+  // Keyboard event handler
   async function handleKeydown(event: KeyboardEvent) {
     lastKeydownAt = Date.now();
     cancelFocusRetry();
-    // ESC キーは常に処理
+    // The ESC key is always handled
     if (event.key === "Escape") {
       event.preventDefault();
       clearSearch();
@@ -89,7 +90,7 @@
       return;
     }
 
-    // その他のキーはプロジェクトが読み込まれている場合のみ処理
+    // Other keys are handled only when the projects are loaded
     if (!appData || filteredProjects.length === 0) return;
 
     const currentProject = filteredProjects[selectedIndex];
@@ -138,8 +139,8 @@
         break;
 
       case "Enter":
-        // ボタンにフォーカスがある時は、そのボタン自身のクリックに任せる。
-        // ここで処理すると、ボタンの動作を潰して選択中プロジェクトを起動してしまう。
+        // When a button has the focus, leave it to that button's own click.
+        // Handling it here would override the button's action and launch the selected project.
         if (event.target instanceof HTMLButtonElement) break;
         event.preventDefault();
         if (event.shiftKey) {
@@ -159,8 +160,8 @@
     }
   }
 
-  // Ctrl + 英字のショートカット。検索欄にフォーカスがあっても効かせるため
-  // preventDefault で macOS のテキスト編集キー (Ctrl+A: 行頭 など) を抑止する。
+  // Ctrl + letter shortcuts. To make them work even when the search field has the focus,
+  // preventDefault suppresses macOS's text editing keys (Ctrl+A: start of line, and so on).
   const ctrlShortcuts: Record<string, (project: ProjectItem) => unknown> = {
     o: (project) => openOrca(project),
     v: (project) => openVSCode(project),
@@ -182,7 +183,7 @@
     action(project);
   }
 
-  // Orca は git リポジトリしか扱えないため、それ以外は VSCode で開く
+  // Orca can handle only git repositories, so anything else opens in VSCode
   function openDefault(project: ProjectItem) {
     if (project.is_git_repo) {
       openOrca(project);
@@ -191,13 +192,13 @@
     }
   }
 
-  // アクション実行中のプロジェクトのパス。該当行を暗くしてスピナーを出す。
-  // null でない間は他のアクションを受け付けない (二度押し防止)。
+  // The path of the project whose action is running. That row is dimmed with a spinner.
+  // While it is not null, other actions are not accepted (prevents double presses).
   let runningActionPath = $state<string | null>(null);
   let actionSequence = 0;
   const ACTION_FEEDBACK_TIMEOUT_MS = 10000;
 
-  // アクションの失敗理由。画面下部のスナックバーに一定時間だけ表示する。
+  // Why the action failed. Shown for a fixed time in the snackbar at the bottom of the screen.
   let snackbarMessage = $state<string | null>(null);
   let snackbarTimer: ReturnType<typeof setTimeout> | null = null;
   const SNACKBAR_DURATION_MS = 8000;
@@ -210,7 +211,8 @@
     snackbarMessage = null;
   }
 
-  // ユーザーが閉じた時と時間切れの時。失敗を見せるために残していたウインドウを片付ける
+  // When the user closed it and when it timed out. Clean up the window that was kept to show the
+  // failure
   function dismissSnackbar() {
     hideSnackbar();
     hideIfUnfocusedAndIdle();
@@ -222,9 +224,9 @@
     snackbarTimer = setTimeout(dismissSnackbar, SNACKBAR_DURATION_MS);
   }
 
-  // プロジェクトに対するアクションを 1 つ実行し、成功したらウインドウを隠す。
-  // 検索の解除は隠した後に行う。先に解除すると一覧が全件に戻り、
-  // スピナーを出している行が画面外に流れてしまう。
+  // Runs one action on a project, and hides the window if it succeeds.
+  // The search is cleared after hiding. Clearing it first would bring the list back to all items,
+  // and the row showing the spinner would scroll off screen.
   async function runAction(
     project: ProjectItem,
     action: () => Promise<unknown>,
@@ -233,8 +235,8 @@
     const sequence = ++actionSequence;
     runningActionPath = project.path;
     hideSnackbar();
-    // タイムアウト後に別のアクションが始まっていたら、遅れて完了した古いアクションは
-    // 画面に何もしない (新しいアクションの表示・検索・ウインドウを巻き込まないため)
+    // If another action has started after the timeout, an old action that completes late does
+    // nothing on screen (so as not to drag in the new action's display, search and window)
     const isLatest = () => actionSequence === sequence;
     const endFeedback = () => {
       if (isLatest()) {
@@ -242,7 +244,8 @@
         hideIfUnfocusedAndIdle();
       }
     };
-    // 外部プロセスが応答しないと invoke が返らず、行が操作不能のまま残るため時間で解除する
+    // If an external process does not respond, invoke does not return and the row stays inoperable,
+    // so release it after a time
     const timer = setTimeout(endFeedback, ACTION_FEEDBACK_TIMEOUT_MS);
     try {
       await action();
@@ -282,8 +285,9 @@
   const copyProjectPath = (project: ProjectItem) =>
     runAction(project, () => navigator.clipboard.writeText(project.path));
 
-  // VSCode で開いているプロジェクトのパスを非同期で取得する。
-  // 一覧描画を待たせないため await せずに呼び出し、結果が返ったら色付けする。
+  // Fetches the paths of the projects open in VSCode asynchronously.
+  // So as not to make drawing the list wait, it is called without await and colors when the result
+  // comes back.
   async function loadOpenPaths() {
     try {
       const paths = await invoke<string[]>("get_open_vscode_project_paths");
@@ -297,10 +301,10 @@
     try {
       appData = await invoke<AppData>("get_projects");
       performSearch();
-      // 起動中プロジェクトの色付けは描画をブロックしないよう非同期で更新
+      // Coloring the running projects is updated asynchronously so as not to block drawing
       loadOpenPaths();
       console.log("Projects reloaded");
-      // 再読み込み後にフォーカスを戻す
+      // Restore the focus after reloading
       setTimeout(() => {
         if (searchInputRef) {
           searchInputRef.focus();
@@ -312,7 +316,8 @@
   }
 
   async function hideApp() {
-    // 隠れている間はタイマーが間引かれ、再表示した時に古いエラーが残って見えるため先に消す
+    // While hidden, timers are throttled and an old error would seem to remain when shown again, so
+    // remove it first
     hideSnackbar();
     try {
       await invoke("hide_window", { onlyIfUnfocused: false });
@@ -321,9 +326,10 @@
     }
   }
 
-  // フォーカスを失ったら隠す。ウインドウはすべての Space で他のアプリより手前に出るので、
-  // 出したままだと使っていない間も他のアプリの上に残る。
-  // アクションの実行中と失敗の表示中は、結果を見せるために隠さない。それらが終わった時にもう一度呼ぶ
+  // Hide when the focus is lost. The window shows in front of other apps on every Space, so if left
+  // shown it stays above other apps even while not in use.
+  // While an action is running and while a failure is shown, do not hide, so the result can be
+  // seen. Call this again when they end
   async function hideIfUnfocusedAndIdle() {
     if (runningActionPath !== null || snackbarMessage !== null) return;
     try {
@@ -333,9 +339,10 @@
     }
   }
 
-  // ホットキーやトレイなど、この画面の外から隠された時も次の表示に前の状態を残さない。
-  // 実行中のアクションは画面から切り離す。そのままにすると、出し直した後に完了した時、
-  // 出し直したウインドウを隠したり、前の表示での失敗を出したりする
+  // Even when hidden from outside this screen, such as by the hotkey or the tray, leave no previous
+  // state for the next showing.
+  // Detach the running action from the screen. Otherwise, if it completes after the window is shown
+  // again, it would hide the window shown again or show a failure from the previous showing
   function resetAfterHidden() {
     actionSequence++;
     runningActionPath = null;
@@ -346,7 +353,7 @@
 
   let searchInputRef = $state<HTMLInputElement>();
   let listContainerRef = $state<HTMLDivElement>();
-  // ウインドウフォーカス監視の解除関数
+  // Function that stops watching the window focus
   let unlistenFocus: (() => void) | null = null;
   let unlistenHidden: (() => void) | null = null;
   let lastNavigationAt = 0;
@@ -370,11 +377,15 @@
     focusRetryTimers = [];
   }
 
-  // Mission Control で別スペースから戻った直後などは、ウインドウのフォーカス取得と
-  // WebView のキー入力受付が揃わず focus() が効かないことがあるため、時間差で複数回試す。
-  // DOM 上は検索欄が activeElement のまま入力を受け付けない状態もあり得るので、blur してから当て直す。
-  // blur は IME の未確定文字を確定・破棄させるため、ユーザーが操作を始めていたら当て直さない。
-  // Tauri と DOM のフォーカス通知は到着順が不定で、キー操作の後に遅れて届くこともある
+  // Right after returning from another Space in Mission Control and the like, the window gaining
+  // the focus and the WebView accepting key input do not line up and focus() may not work, so try
+  // several times with delays.
+  // In the DOM the search field can remain the activeElement yet not accept input, so blur it
+  // before focusing it again.
+  // blur commits or discards uncommitted IME text, so do not refocus if the user has started
+  // operating.
+  // Tauri's and the DOM's focus notifications arrive in no fixed order, and can also arrive late
+  // after a key operation
   function focusSearchInputWithRetry() {
     cancelFocusRetry();
     const scheduledAt = Date.now();
@@ -388,8 +399,10 @@
     );
   }
 
-  // 再アクティブ時の取りこぼし対策の保険。入力中・選択操作中は邪魔しない。
-  // Tab で一覧内へ移したフォーカスを戻すと、次の Tab の起点がずれて意図しない行を開くため一覧内は除外する
+  // A safety net against missing focus on reactivation. Does not interfere while typing or
+  // selecting.
+  // Moving back a focus that Tab moved into the list would shift the starting point of the next Tab
+  // and open an unintended row, so the list is excluded
   function autoFocusIfIdle() {
     if (searchQuery !== "") return;
     if (Date.now() - lastNavigationAt < AUTO_FOCUS_IDLE_MS) return;
@@ -397,7 +410,7 @@
     focusSearchInput();
   }
 
-  // 選択項目がスクロールエリア中央付近に来るようにスクロール
+  // Scroll so that the selected item comes near the center of the scroll area
   function scrollToSelected(index: number) {
     requestAnimationFrame(() => {
       const container = listContainerRef;
@@ -416,8 +429,8 @@
     window.addEventListener("focus", focusSearchInputWithRetry);
     autoFocusTimer = setInterval(autoFocusIfIdle, AUTO_FOCUS_INTERVAL_MS);
     try {
-      // このアプリは閉じても hide されるだけで onMount は再実行されないため、
-      // ウインドウが再表示/フォーカスされるたびに起動中状態を取り直す
+      // This app is only hidden when closed and onMount does not run again, so get the running
+      // state again every time the window is shown again or gains the focus
       unlistenFocus = await getCurrentWindow().onFocusChanged(
         ({ payload: focused }) => {
           if (focused) {
@@ -434,11 +447,11 @@
     }
     try {
       appData = await invoke<AppData>("get_projects");
-      // 初期検索を実行（全プロジェクト表示）
+      // Run the initial search (show all projects)
       performSearch();
-      // 起動中プロジェクトの色付けは描画をブロックしないよう非同期で更新
+      // Coloring the running projects is updated asynchronously so as not to block drawing
       loadOpenPaths();
-      // データ読み込み完了後にフォーカス
+      // Focus after the data has loaded
       setTimeout(() => {
         if (searchInputRef) {
           searchInputRef.focus();
@@ -457,8 +470,10 @@
     cancelFocusRetry();
   });
 
-  // ネイティブの title ツールチップは表示まで待たされるので、data-tooltip を持つ要素に自前で即表示する。
-  // リストのスクロール領域に切り取られないよう、position: fixed でページ直下に 1 つだけ置く。
+  // The native title tooltip makes you wait before it shows, so elements with data-tooltip get our
+  // own one shown immediately.
+  // So it is not clipped by the list's scroll area, a single one is placed directly under the page
+  // with position: fixed.
   let tooltip = $state<{ text: string; anchorX: number; anchorY: number } | null>(null);
   let tooltipRef = $state<HTMLDivElement>();
   let tooltipLeft = $state(0);
@@ -479,7 +494,8 @@
     tooltip = null;
   }
 
-  // 右端のボタンでは吹き出しがウインドウからはみ出すので、本体だけ内側へずらし、ツノはボタンを指したままにする
+  // For the rightmost buttons the bubble would stick out of the window, so only the body is shifted
+  // inward and the pointer keeps pointing at the button
   $effect(() => {
     if (!tooltip || !tooltipRef) return;
     const width = tooltipRef.offsetWidth;
@@ -490,7 +506,8 @@
 
 <svelte:window
   onkeydown={(e) => {
-    // 検索で一覧が描き変わると、吹き出しが指していたボタンが消えたまま残るので、キー入力で閉じる
+    // When the search redraws the list, the button the bubble pointed at disappears while the
+    // bubble remains, so close it on key input
     hideTooltip();
     handleKeydown(e);
   }}
@@ -523,7 +540,7 @@
   class="h-screen w-full overflow-hidden bg-gray-900 text-white flex flex-col"
 >
   <div class="flex flex-col h-full">
-    <!-- 検索ボックス（固定）。タイトルバーが無いので、入力欄の周りをつかんでウインドウを動かす -->
+    <!-- Search box (fixed). There is no title bar, so the window is moved by grabbing the area around the input field -->
     <div
       data-tauri-drag-region
       class="flex-shrink-0 p-4 border-b border-gray-700 bg-gray-900"
@@ -549,7 +566,7 @@
       />
     </div>
 
-    <!-- プロジェクトリスト（スクロール可能） -->
+    <!-- Project list (scrollable) -->
     <div
       bind:this={listContainerRef}
       class="flex-1 overflow-y-auto overflow-x-hidden min-h-0 scrollbar-custom"
@@ -575,12 +592,15 @@
                 openDefault(project);
               }}
               onfocusin={() => {
-                // 自動フォーカスで検索欄へ戻されても、Enter が Tab で選んだ行 (行内ボタンを含む) を開くようにする
+                // Even if the automatic focus moves back to the search field, make Enter open the
+                // row chosen with Tab (including the buttons in the row)
                 selectedIndex = index;
               }}
               onkeydown={(e) => {
-                // 起動はウインドウの keydown に任せる (ここでも起動すると二重に開く)。
-                // 修飾キー付き Enter もウインドウ側で振り分けるため、選択だけ合わせる。
+                // Launching is left to the window's keydown (launching here too would open it
+                // twice).
+                // Enter with modifier keys is also dispatched on the window side, so only the
+                // selection is synced.
                 if (e.key === "Enter") {
                   selectedIndex = index;
                 }
@@ -613,7 +633,8 @@
               {/if}
               <div
                 class={`hover-menu absolute right-2 z-10 flex flex-row gap-3 text-xl ${
-                  // 先頭行は上にはみ出すとリストのスクロール領域に切り取られるので、行の内側に収める
+                  // If the first row sticks out above, the list's scroll area clips it, so keep it
+                  // inside the row
                   index === 0 ? "top-1" : "-top-2"
                 }`}
               >
@@ -626,8 +647,9 @@
                   aria-disabled={!project.is_git_repo}
                   onclick={(e) => {
                     e.stopPropagation();
-                    // git リポジトリでない場合は無効。ここでクリックを握り潰すことで、
-                    // 親 (.project-row) の onclick (デフォルトアクション) への伝播も確実に防ぐ。
+                    // Disabled if it is not a git repository. Swallowing the click here also
+                    // reliably prevents propagation to the parent's (.project-row) onclick (the
+                    // default action).
                     if (!project.is_git_repo) return;
                     openOrca(project);
                   }}
@@ -637,10 +659,10 @@
                       : "opacity-30 cursor-not-allowed"
                   }`}
                 >
-                  <!-- Orca (com.stablyai.orca) 公式ロゴ。アプリバンドル同梱の logo.svg 由来。
-                       ボタンの文字色に追従させるため fill を currentColor にしている。
-                       ロゴは横長 (約 1.57:1) なので、レターボックスを避けるため縦横比に
-                       合わせたサイズを指定している。 -->
+                  <!-- Orca (com.stablyai.orca) official logo. From the logo.svg bundled in the app bundle.
+                       fill is currentColor so that it follows the button's text color.
+                       The logo is wide (about 1.57:1), so to avoid letterboxing the size is set to
+                       match its aspect ratio. -->
                   <svg
                     viewBox="0 0 318.60232 202.66667"
                     fill="currentColor"
@@ -688,7 +710,7 @@
                   }}
                   class="function-button hover:bg-orange-300!"
                 >
-                  <!-- Claude ロゴ (Simple Icons, CC0) -->
+                  <!-- Claude logo (Simple Icons, CC0) -->
                   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width: 0.9em; height: 0.9em;">
                     <path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" />
                   </svg>
@@ -703,7 +725,7 @@
                   }}
                   class="function-button hover:bg-emerald-400!"
                 >
-                  <!-- OpenAI ロゴ (Simple Icons, CC0) -->
+                  <!-- OpenAI logo (Simple Icons, CC0) -->
                   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width: 0.9em; height: 0.9em;">
                     <path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z" />
                   </svg>
@@ -807,7 +829,7 @@
       {/if}
     </div>
 
-    <!-- ヘルプ（固定） -->
+    <!-- Help (fixed) -->
     <div
       class="relative flex-shrink-0 p-3 bg-gray-800 border-t border-gray-700 text-sm text-gray-300"
     >
@@ -880,7 +902,7 @@
     @apply bg-gray-700 px-1 py-0.5 rounded inline-block mr-1 mb-1;
   }
 
-  /* スクロールバーのスタイル */
+  /* Scrollbar style */
   :global(.scrollbar-custom::-webkit-scrollbar) {
     width: 6px;
   }

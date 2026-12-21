@@ -1,10 +1,10 @@
 #!/bin/sh
-# src-tauri/icons/source の素材から macOS のアイコン (icon.icns, Assets.car, IconInfo.plist) を作る。
-# 使い方: ICON_SKILL=/path/to/app-icon-sizing scripts/build-macos-icon.sh [verify]
+# Builds the macOS icons (icon.icns, Assets.car, IconInfo.plist) from the sources in src-tauri/icons/source.
+# Usage: ICON_SKILL=/path/to/app-icon-sizing scripts/build-macos-icon.sh [verify]
 set -eu
 
 cd "$(dirname "$0")/.."
-: "${ICON_SKILL:?ICON_SKILL に app-icon-sizing スキルのフォルダーを指定する。}"
+: "${ICON_SKILL:?Set ICON_SKILL to the folder of the app-icon-sizing skill.}"
 source_dir=src-tauri/icons/source
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
@@ -15,10 +15,10 @@ mkdir "$iconset"
 render() {
   rsvg-convert -w "$2" -h "$2" -o "$iconset/$3" "$1"
 }
-# 16pt / 32pt の @1x は、非 Retina の画面の小さい一覧 (システム設定・「このアプリケーションで開く」) が使う。
-# 透明な余白の無い素材にしないと、他のアプリより小さく見える。
-# 最外周の 1px だけ少し透けさせ (app-icon-small.svg の背景)、内側を不透明にする。
-# 縁まで不透明だと、macOS 27 はこの 2 つの大きさに明るい枠を付けた。
+# The 16pt / 32pt @1x images are used by the small lists on non-Retina screens (System Settings, "Open With").
+# Unless the source has no transparent margin, the icon looks smaller than other apps'.
+# Only the outermost 1px is slightly translucent (the background of app-icon-small.svg), and the inside is opaque.
+# When it was opaque up to the edge, macOS 27 added a light frame to these two sizes.
 for px in 16 32; do
   inset=$((1024 / px))
   core="<rect x=\"$inset\" y=\"$inset\" width=\"$((1024 - 2 * inset))\" height=\"$((1024 - 2 * inset))\" rx=\"$((205 - inset))\" fill=\"#4a6b5a\"/>"
@@ -26,7 +26,7 @@ for px in 16 32; do
   render "$iconset/small.svg" "$px" "icon_${px}x${px}.png"
 done
 rm "$iconset/small.svg"
-# 大きいサイズは元の画像 (icon-creator の sRGB の PNG) をそのまま縮める。
+# The large sizes shrink the original image (icon-creator's sRGB PNG) as is.
 large() {
   sips -s format png -z "$1" "$1" "$source_dir/mac-large.png" --out "$iconset/$2" >/dev/null
 }
@@ -37,8 +37,8 @@ for pt in 128 256 512; do
   large "$pt" "icon_${pt}x${pt}.png"
 done
 
-# rsvg-convert の PNG は色空間の指定が無く、sips は gAMA / cHRM を付ける。生成ツールは sRGB チャンクを要求し、
-# gAMA が残ると一部のデコーダー (1Password) が背景を明るく描く。
+# rsvg-convert's PNGs have no color space, and sips adds gAMA / cHRM. The generator requires an sRGB chunk, and
+# if gAMA remains, some decoders (1Password) draw the background lighter.
 python3 - "$iconset" <<'PY'
 import pathlib, struct, sys, zlib
 

@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "development-starter"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "block2 0.6.1",
  "libc",
