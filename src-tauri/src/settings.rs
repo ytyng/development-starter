@@ -1,5 +1,5 @@
-//! アプリの設定。JSON ファイルに保存する。
-//! ログイン時の自動起動は OS 側 (LaunchAgent) が正なので、ここには持たない。
+//! The app's settings, saved in a JSON file.
+//! For launching at login the OS side (LaunchAgent) is the source of truth, so it is not held here.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -10,8 +10,9 @@ pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// メインウインドウを出し入れするホットキー。`None` なら登録しない。
-    /// キーが無いファイルでは既定のホットキーになり、`null` と書いてあれば登録しない
+    /// The hotkey that shows and hides the main window. `None` registers nothing.
+    /// In a file without the key it is the default hotkey; if `null` is written, nothing is
+    /// registered
     pub hotkey: Option<String>,
     pub show_window_on_launch: bool,
 }
@@ -26,7 +27,8 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// ファイルが無い時と読めない時は既定値で動かす。設定が読めないだけで起動できなくなるのを避ける
+    /// When the file is missing or cannot be read, run with the defaults, so that a setting that
+    /// cannot be read does not keep the app from starting
     pub fn load(path: &Path) -> Settings {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
@@ -44,7 +46,8 @@ impl Settings {
         })
     }
 
-    /// 一時ファイルに書いてから置き換える。直接書くと、途中で失敗した時 (ディスクが一杯など) に前の設定も壊れる
+    /// Writes to a temporary file and then replaces the file. Writing directly would also break the
+    /// previous settings if it fails partway (a full disk and so on)
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let failed =
             |error: std::io::Error| format!("Failed to save {}: {}", path.display(), error);
@@ -64,7 +67,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// テストごとに別の一時フォルダを使い、終わったら消す
+    /// Uses a separate temporary folder for each test and deletes it at the end
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -145,7 +148,7 @@ mod tests {
 
     #[test]
     fn saved_settings_are_read_back_including_a_cleared_hotkey() {
-        // Arrange: 保存先のフォルダはまだ無い
+        // Arrange: the folder to save in does not exist yet
         let dir = TempDir::new("roundtrip");
         let path = dir.0.join("nested").join("settings.json");
         let settings = Settings {

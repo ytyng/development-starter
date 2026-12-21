@@ -1,10 +1,11 @@
-//! macOS: メインウインドウを、アプリをアクティブにせずにキー入力を受け取るパネルにする。
+//! macOS: makes the main window a panel that receives key input without activating the app.
 //!
-//! 通常のウインドウは、キー入力を受け取るためにアプリをアクティブにする必要があり、他のアプリが
-//! フルスクリーンだと Space が切り替わる。nonactivating の NSPanel はアプリをアクティブにせずに
-//! キー入力を受け取れ、フルスクリーンのアプリの上にも出せる。隠せばキー入力は元のアプリへ戻る。
+//! A normal window has to activate the app to receive key input, and if another app is full screen
+//! the Space switches. A nonactivating NSPanel can receive key input without activating the app,
+//! and can also be shown above full-screen apps. When hidden, key input goes back to the original
+//! app.
 //!
-//! Tauri は NSPanel を作れないので、作られた NSWindow のクラスを実行時に差し替える。
+//! Tauri cannot create an NSPanel, so the class of the NSWindow it created is swapped at run time.
 
 use objc2::ffi::{class_getInstanceSize, object_setClass};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
@@ -14,29 +15,34 @@ use std::sync::OnceLock;
 
 /// NSWindowStyleMaskNonactivatingPanel
 const STYLE_NONACTIVATING_PANEL: usize = 1 << 7;
-/// すべての Space に出す | Mission Control で動かさない | フルスクリーンのアプリの上に出す
+/// Shown on every Space | not moved by Mission Control | shown above full-screen apps
 const COLLECTION_BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 8);
-/// メニューバーの 1 つ上 (`NSMainMenuWindowLevel + 1`)。Dock とフルスクリーンのウインドウより手前
+/// One above the menu bar (`NSMainMenuWindowLevel + 1`). In front of the Dock and full-screen
+/// windows
 const LEVEL: isize = 25;
 
-/// 角の丸みの半径 (point)。タイトルバーの無いウインドウは角が四角いので、中身を丸く切り抜く
+/// The radius of the rounded corners (points). A window without a title bar has square corners, so
+/// the content is clipped round
 const CORNER_RADIUS: f64 = 12.0;
-/// macOS 27 がアプリ内に出す Siri の入力ウインドウ (入力欄の横に Siri のマークが出る) のクラス名の一部。
-/// これがキーウインドウの間は、パネルが自分をキーウインドウだと答えていてもキー入力はすべてそちらへ行く
+/// Part of the class name of Siri's input window that macOS 27 shows inside the app (Siri's mark
+/// appears next to the input field).
+/// While this is the key window, all key input goes to it even though the panel answers that it is
+/// the key window
 const SIRI_INPUT_WINDOW: &str = "CampoLightweightUIHost";
 
 extern "C-unwind" fn can_become_key_window(_: &AnyObject, _: Sel) -> Bool {
     Bool::YES
 }
 
-/// キー入力を受け取れる NSPanel のサブクラス。タイトルバーの無いパネルは既定では受け取れないので、
-/// ウインドウの見た目によらず受け取れるようにしておく
+/// A subclass of NSPanel that can receive key input. A panel without a title bar cannot by default,
+/// so make it able to regardless of the window's appearance
 fn panel_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let mut builder = ClassBuilder::new(c"DevelopmentStarterPanel", class!(NSPanel))
             .expect("the class name is not taken");
-        // SAFETY: `canBecomeKeyWindow` は引数を取らず BOOL を返し、関数の型と一致する
+        // SAFETY: `canBecomeKeyWindow` takes no arguments and returns BOOL, matching the function's
+        // type
         unsafe {
             builder.add_method(
                 sel!(canBecomeKeyWindow),
@@ -47,19 +53,22 @@ fn panel_class() -> &'static AnyClass {
     })
 }
 
-/// ウインドウをパネルにする。できたら `true`。
+/// Makes the window a panel. `true` if it could.
 ///
 /// # Safety
 ///
-/// `ns_window` は生きている NSWindow で、メインスレッドから呼ぶこと。
+/// `ns_window` is a live NSWindow, and this must be called from the main thread.
 pub unsafe fn convert(ns_window: *mut c_void) -> bool {
     let window = ns_window.cast::<AnyObject>();
-    // ウインドウの実体は tao の TaoWindow で、NSWindow の後ろに tao のデータ (`focusable`) を足したもの。
-    // NSPanel が NSWindow より大きいと、差し替えた後に NSPanel がそのデータの領域を自分のものとして使ってしまう。
-    // 差し替えると TaoWindow のメソッド (`canBecomeKeyWindow` / `canBecomeMainWindow` / `sendEvent:`) は呼ばれなくなり、
-    // `focusable` もクラスから引けなくなる。tao の `set_focusable` (Tauri の `set_focusable`) は名前でこれを引くので、
-    // 差し替えた後に呼ぶと落ちる。このアプリは呼んでいない
-    // SAFETY: どちらも登録済みのクラス
+    // The window object is tao's TaoWindow, which is an NSWindow with tao's data (`focusable`)
+    // added after it.
+    // If NSPanel is larger than NSWindow, after the swap NSPanel would use that data's area as its
+    // own.
+    // After the swap, TaoWindow's methods (`canBecomeKeyWindow` / `canBecomeMainWindow` /
+    // `sendEvent:`) are no longer called, and `focusable` can no longer be looked up from the
+    // class. tao's `set_focusable` (Tauri's `set_focusable`) looks it up by name, so calling it
+    // after the swap crashes. This app does not call it
+    // SAFETY: both are registered classes
     let same_layout = unsafe {
         class_getInstanceSize(std::ptr::from_ref(class!(NSPanel)).cast())
             == class_getInstanceSize(std::ptr::from_ref(class!(NSWindow)).cast())
@@ -67,27 +76,30 @@ pub unsafe fn convert(ns_window: *mut c_void) -> bool {
     if !same_layout {
         return false;
     }
-    // SAFETY: NSPanel が NSWindow の領域からはみ出さないことは上で確かめた。足したクラスはデータを持たず、メソッドを 1 つ上書きするだけ
+    // SAFETY: it was checked above that NSPanel does not go beyond NSWindow's area. The added class
+    // has no data and only overrides one method
     unsafe {
         object_setClass(window.cast(), std::ptr::from_ref(panel_class()).cast());
         let style: usize = msg_send![window, styleMask];
         let _: () = msg_send![window, setStyleMask: style | STYLE_NONACTIVATING_PANEL];
         let _: () = msg_send![window, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![window, setLevel: LEVEL];
-        // パネルは既定ではアプリが非アクティブになると隠れる。このアプリはアクティブにならないので、出した直後に消えてしまう
+        // By default a panel hides when the app becomes inactive. This app does not become active,
+        // so it would disappear right after being shown
         let _: () = msg_send![window, setHidesOnDeactivate: false];
         round_corners(window);
     }
     true
 }
-/// ウインドウの角を丸くする。ウインドウ自体は透明にして、中身のビューを角の丸いレイヤーで切り抜く。
-/// 影は中身の形から作られるので、丸い角に沿う
+/// Rounds the window's corners. The window itself is made transparent, and the content view is
+/// clipped with a layer with rounded corners.
+/// The shadow is made from the shape of the content, so it follows the rounded corners
 ///
 /// # Safety
 ///
-/// `window` は生きている NSWindow で、メインスレッドから呼ぶこと。
+/// `window` is a live NSWindow, and this must be called from the main thread.
 unsafe fn round_corners(window: *mut AnyObject) {
-    // SAFETY: NSWindow / NSView / CALayer のプロパティを設定するだけ
+    // SAFETY: only sets properties of NSWindow / NSView / CALayer
     unsafe {
         let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
         let _: () = msg_send![window, setOpaque: false];
@@ -107,27 +119,32 @@ unsafe fn round_corners(window: *mut AnyObject) {
     }
 }
 
-/// パネルを表示して、キー入力の宛先にする。アプリはアクティブにしない。
+/// Shows the panel and makes it the destination of key input. Does not activate the app.
 ///
 /// # Safety
 ///
-/// `ns_window` は `convert` 済みの生きているウインドウで、メインスレッドから呼ぶこと。
+/// `ns_window` is a live window that `convert` has turned into a panel (it returned `true`), and
+/// this must be called from the main thread.
 pub unsafe fn show(ns_window: *mut c_void) {
     let window = ns_window.cast::<AnyObject>();
-    // SAFETY: 引数の無い NSApplication / NSWindow のメソッド。`web_view_in` はビューの木を読むだけ
+    // SAFETY: NSApplication / NSWindow methods without arguments. `web_view_in` only reads the view
+    // tree
     unsafe {
-        // `hide` でアプリごと隠した後は、アプリを戻さないとウインドウが出ない
+        // After the whole app was hidden with `hide`, the window does not show unless the app is
+        // brought back
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let hidden: Bool = msg_send![app, isHidden];
         if hidden.as_bool() {
             let _: () = msg_send![app, unhideWithoutActivation];
         }
         let _: () = msg_send![window, orderFrontRegardless];
-        // 透明なウインドウの影は表示時の中身から作られる。作り直さないと四角い影や影の無い状態が残る
+        // The shadow of a transparent window is made from the content at the time it is shown.
+        // Without rebuilding it, a square shadow or no shadow remains
         let _: () = msg_send![window, invalidateShadow];
         hide_siri_input_windows();
         let _: () = msg_send![window, makeKeyWindow];
-        // キーウインドウでも first responder が WebView でなければ、キー入力はページに届かない
+        // Even in the key window, key input does not reach the page unless the WebView is the first
+        // responder
         let content: *mut AnyObject = msg_send![window, contentView];
         if let Some(web_view) = web_view_in(content) {
             let _: Bool = msg_send![window, makeFirstResponder: web_view];
@@ -135,18 +152,20 @@ pub unsafe fn show(ns_window: *mut c_void) {
     }
 }
 
-/// パネルを隠す。キー入力は前のアプリへ戻る。
+/// Hides the panel. Key input goes back to the previous app.
 ///
-/// Finder や `open -a` から起動・再表示された時はアプリ自体がアクティブになっていて、パネルを消しても
-/// キー入力が前のアプリへ戻らない。`yield_to_previous_app` なら、その時にアプリごと隠して返す。
-/// アプリの他のウインドウ (設定) も一緒に隠れるので、それが開いている時は false にすること。
+/// When launched or shown again from the Finder or `open -a`, the app itself has become active, and
+/// removing the panel does not return key input to the previous app. With `yield_to_previous_app`,
+/// the whole app is hidden in that case to return it.
+/// The app's other windows (settings) are hidden too, so pass false while one is open.
 ///
 /// # Safety
 ///
-/// `ns_window` は `convert` 済みの生きているウインドウで、メインスレッドから呼ぶこと。
+/// `ns_window` is a live window that `convert` has turned into a panel (it returned `true`), and
+/// this must be called from the main thread.
 pub unsafe fn hide(ns_window: *mut c_void, yield_to_previous_app: bool) {
     let window = ns_window.cast::<AnyObject>();
-    // SAFETY: NSWindow / NSApplication のメソッド。sender は nil でよい
+    // SAFETY: NSWindow / NSApplication methods. sender may be nil
     unsafe {
         let _: () = msg_send![window, orderOut: std::ptr::null::<AnyObject>()];
         if !yield_to_previous_app {
@@ -160,26 +179,29 @@ pub unsafe fn hide(ns_window: *mut c_void, yield_to_previous_app: bool) {
     }
 }
 
-/// パネルがキーウインドウか。
+/// Whether the panel is the key window.
 ///
 /// # Safety
 ///
-/// `ns_window` は `convert` 済みの生きているウインドウで、メインスレッドから呼ぶこと。
+/// `ns_window` is a live window that `convert` has turned into a panel (it returned `true`), and
+/// this must be called from the main thread.
 pub unsafe fn is_key_window(ns_window: *mut c_void) -> bool {
     let window = ns_window.cast::<AnyObject>();
-    // SAFETY: 引数の無い NSWindow のメソッド
+    // SAFETY: an NSWindow method without arguments
     let key: Bool = unsafe { msg_send![window, isKeyWindow] };
     key.as_bool()
 }
 
-/// パネルがキーウインドウで、WebView が first responder か。つまりキー入力がページに届くか。
+/// Whether the panel is the key window and the WebView is the first responder. That is, whether key
+/// input reaches the page.
 ///
 /// # Safety
 ///
-/// `ns_window` は `convert` 済みの生きているウインドウで、メインスレッドから呼ぶこと。
+/// `ns_window` is a live window that `convert` has turned into a panel (it returned `true`), and
+/// this must be called from the main thread.
 pub unsafe fn receives_keys(ns_window: *mut c_void) -> bool {
     let window = ns_window.cast::<AnyObject>();
-    // SAFETY: 引数の無い NSWindow のメソッド。`web_view_in` はビューの木を読むだけ
+    // SAFETY: an NSWindow method without arguments. `web_view_in` only reads the view tree
     unsafe {
         if !is_key_window(ns_window) || siri_input_window_up() {
             return false;
@@ -192,7 +214,7 @@ pub unsafe fn receives_keys(ns_window: *mut c_void) -> bool {
         if responder.is_null() {
             return false;
         }
-        // WKWebView は first responder を自分の子ビューへ渡すので、中のビューならよい
+        // WKWebView passes the first responder on to its own subviews, so a view inside it is fine
         let is_view: Bool = msg_send![responder, isKindOfClass: class!(NSView)];
         if !is_view.as_bool() {
             return false;
@@ -202,23 +224,23 @@ pub unsafe fn receives_keys(ns_window: *mut c_void) -> bool {
     }
 }
 
-/// Siri の入力ウインドウがアプリ内に出ているか。
+/// Whether Siri's input window is shown inside the app.
 ///
 /// # Safety
 ///
-/// メインスレッドから呼ぶこと。
+/// Must be called from the main thread.
 pub unsafe fn siri_input_window_up() -> bool {
-    // SAFETY: 呼び出し側の保証
+    // SAFETY: guaranteed by the caller
     !unsafe { siri_input_windows() }.is_empty()
 }
 
-/// アプリ内に出ている Siri の入力ウインドウ。
+/// Siri's input window shown inside the app.
 ///
 /// # Safety
 ///
-/// メインスレッドから呼ぶこと。
+/// Must be called from the main thread.
 unsafe fn siri_input_windows() -> Vec<*mut AnyObject> {
-    // SAFETY: 引数の無い NSApplication / NSWindow のメソッドを、メインスレッドで呼ぶ
+    // SAFETY: calls NSApplication / NSWindow methods without arguments, on the main thread
     unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let windows: *mut AnyObject = msg_send![app, windows];
@@ -238,30 +260,30 @@ unsafe fn siri_input_windows() -> Vec<*mut AnyObject> {
     }
 }
 
-/// Siri の入力ウインドウを隠す。パネルを表示する時点で既に出ていることがある。
+/// Hides Siri's input window. It can already be shown at the time the panel is shown.
 ///
 /// # Safety
 ///
-/// メインスレッドから呼ぶこと。
+/// Must be called from the main thread.
 pub unsafe fn hide_siri_input_windows() {
-    // SAFETY: 呼び出し側の保証
+    // SAFETY: guaranteed by the caller
     for window in unsafe { siri_input_windows() } {
-        // SAFETY: アプリのウインドウ一覧から取った生きている NSWindow
+        // SAFETY: a live NSWindow taken from the app's window list
         let _: () = unsafe { msg_send![window, orderOut: std::ptr::null::<AnyObject>()] };
     }
 }
 
-/// `view` 以下で最初に見つかる WKWebView。
+/// The first WKWebView found under `view`.
 ///
 /// # Safety
 ///
-/// `view` は null か生きている NSView で、メインスレッドから呼ぶこと。
+/// `view` is null or a live NSView, and this must be called from the main thread.
 unsafe fn web_view_in(view: *mut AnyObject) -> Option<*mut AnyObject> {
     if view.is_null() {
         return None;
     }
     let class = AnyClass::get(c"WKWebView")?;
-    // SAFETY: NSView のメソッド。subviews の配列は生きている間に読むだけ
+    // SAFETY: NSView methods. The subviews array is only read while it is alive
     unsafe {
         let matches: Bool = msg_send![view, isKindOfClass: class];
         if matches.as_bool() {

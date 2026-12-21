@@ -1,112 +1,112 @@
 # development-starter
 
-このアプリは、${HOME}/workspace 内のプロジェクトを素早く開くためのランチャーアプリです。
+This app is a launcher for quickly opening the projects in ${HOME}/workspace.
 
-## 対応 OS
+## Supported OSes
 
-macOS と Windows (x64)。GitHub の Release に、macOS の dmg と Windows のインストーラー (`development-starter_<version>_x64-setup.exe`) がある。
+macOS and Windows (x64). The GitHub Releases have a macOS dmg and a Windows installer (`development-starter_<version>_x64-setup.exe`).
 
-Windows では次のとおり動く。
+On Windows it works as follows.
 
-- タスクトレイに常駐する (左クリックでウインドウを表示、右クリックでメニュー)。ホットキーの既定は `Ctrl+Alt+Space`
-- `%USERPROFILE%\workspace` と `%USERPROFILE%\home-files` のフォルダを一覧に出す
-- VSCode / Astragal / Claude Desktop / ChatGPT (Codex) / GitHub ページを開ける。Orca / Beckwell / Dagscape は PATH にコマンドがあれば開ける
-- 次の機能は無い: VSCode で開いているプロジェクトのハイライト、Orca の Recent 順の先頭への移動と前面化、フルスクリーンのアプリの上への表示
-- インストーラーは署名していないので、実行時に SmartScreen の警告が出る
+- It stays in the notification area (left click shows the window, right click shows the menu). The default hotkey is `Ctrl+Alt+Space`
+- It lists the folders in `%USERPROFILE%\workspace` and `%USERPROFILE%\home-files`
+- It can open VSCode / Astragal / Claude Desktop / ChatGPT (Codex) / GitHub pages. Orca / Beckwell / Dagscape can be opened if their commands are on the PATH
+- These features are missing: highlighting the projects open in VSCode, moving the chosen project to the top of Orca's Recent list and bringing Orca to the front, and showing above full-screen apps
+- The installer is not signed, so SmartScreen shows a warning when it runs
 
 ## About, quitting
 
 - **About development-starter** in the menu bar (tray) icon's menu shows the version and the time of the build, in the local time zone of your machine.
 - On macOS, Command+Q asks before quitting (a sheet on the Settings / About / Third-Party Licenses window; a separate alert from the launcher window). Press Command+Q again on the sheet, or choose Quit, to quit. Quit development-starter in the menu bar icon's menu quits without asking.
 
-## インストール・ビルド
+## Install and build
 
-### 開発環境のセットアップ
+### Setting up the development environment
 
 ```shell
 npm install
 ```
 
-### 開発モードでの起動
+### Running in development mode
 
 ```shell
 npm run tauri dev
 ```
 
-### リリースビルド
+### Release build
 
 ```shell
 npm run tauri build
 ```
 
-ビルド後の実行ファイルは `src-tauri/target/release/development-starter` に作成されます。
+The built executable is created at `src-tauri/target/release/development-starter`.
 
-Windows のインストーラーは `npx tauri build --bundles nsis` で `src-tauri/target/release/bundle/nsis/` に作成されます。
+The Windows installer is created in `src-tauri/target/release/bundle/nsis/` with `npx tauri build --bundles nsis`.
 
-## 使い方
+## Usage
 
-### テキストのみ
-
-```shell
-development-starter
-```
-
-`Hello, World!` をコピーするボタンが 1つだけ表示されます。
-
-### 複数行テキスト（--multiline, -m）
+### Text only
 
 ```shell
 development-starter
 ```
 
-改行で分割し、各行に対してコピーするボタンが表示されます。
+A single button that copies `Hello, World!` is shown.
 
-### 空行で分割（--split-empty-line, -s）
-
-```shell
-development-starter
-```
-
-1行の空行で分割し、各セクションに対してコピーするボタンが表示されます。
-
-#### 指定した数の空行で分割
-
-```shell
-# 2行以上の空行で分割
-development-starter
-
-# 以下の書き方も可能
-development-starter
-```
-
-数値を指定することで、その数以上の連続する空行でテキストを分割できます。
-
-### JSON形式（--json, -j）
+### Multi-line text (--multiline, -m)
 
 ```shell
 development-starter
 ```
 
-JSON形式で入力を受け取り、各オブジェクトの`label`と`text`フィールドに基づいてボタンを表示します。
+The text is split on newlines, and a copy button is shown for each line.
 
-## テスト
-
-プロジェクトには動作確認用のテストスクリプトが含まれています：
+### Split on empty lines (--split-empty-line, -s)
 
 ```shell
-# シンプルなテキスト
+development-starter
+```
+
+The text is split on single empty lines, and a copy button is shown for each section.
+
+#### Split on a given number of empty lines
+
+```shell
+# Split on 2 or more empty lines
+development-starter
+
+# This form also works
+development-starter
+```
+
+Giving a number splits the text on that many or more consecutive empty lines.
+
+### JSON format (--json, -j)
+
+```shell
+development-starter
+```
+
+Takes input in JSON format and shows buttons based on each object's `label` and `text` fields.
+
+## Tests
+
+The project includes test scripts for checking the behavior:
+
+```shell
+# Simple text
 ./tests/simple-text.sh
 
-# 複数行テキスト（空行での分割）
+# Multi-line text (split on empty lines)
 ./tests/multi-line-text.sh
 
-# JSON形式
+# JSON format
 ./tests/json.sh
 ```
 
-## ライセンス
+## License
 
-MIT License。[LICENSE](LICENSE) を参照。
+MIT License. See [LICENSE](LICENSE).
 
 ## Third-party licenses
 

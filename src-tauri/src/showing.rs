@@ -1,19 +1,22 @@
-//! メインウインドウの表示に番号を振る。
-//! 表示中だけ動く見張りが、隠した後や出し直した後のウインドウに手を出さないようにするため。
+//! Numbers the showings of the main window.
+//! So that a watcher that runs only while shown does not touch the window after it is hidden or
+//! shown again.
 
-// 見張りは macOS のパネルにだけ要る。他の OS では番号を消す `end` しか呼ばれない
+// The watcher is needed only for the macOS panel. On other OSes only `end`, which clears the
+// number, is called
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[derive(Debug, Default)]
 pub struct Showing {
-    /// 最後に振った番号
+    /// The last number given
     counter: u64,
-    /// 今の表示の番号。表示していない間は 0
+    /// The number of the current showing. 0 while not shown
     id: u64,
 }
 
 impl Showing {
-    /// 表示を始める。新しい表示なら番号を返す。既に表示中なら同じ表示が続くので `None`
+    /// Starts a showing. Returns the number if it is a new showing. If already shown, the same
+    /// showing continues, so `None`
     pub fn begin(&mut self) -> Option<u64> {
         if self.id != 0 {
             return None;
@@ -32,35 +35,40 @@ impl Showing {
     }
 }
 
-/// 見張りが見た時点の、パネルとキー入力の状態
+/// The state of the panel and the key input at the time the watcher looked
 #[derive(Debug, Clone, Copy)]
 pub struct Keyboard {
-    /// パネルがキーウインドウか
+    /// Whether the panel is the key window
     pub key_window: bool,
-    /// キー入力がページに届くか (キーウインドウで、WebView が first responder)
+    /// Whether key input reaches the page (it is the key window and the WebView is the first
+    /// responder)
     pub reaches_page: bool,
     pub siri_input_window_up: bool,
 }
 
-/// 見張りがすること
+/// What the watcher does
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchStep {
     Nothing,
-    /// Siri の入力ウインドウを隠すだけで、キー入力は取らない
+    /// Only hides Siri's input window and does not take key input
     HideSiriInputWindow,
-    /// キー入力がページに届くようにする (Siri の入力ウインドウを隠し、WebView を first responder にする)
+    /// Makes key input reach the page (hides Siri's input window and makes the WebView the first
+    /// responder)
     TakeKeyboard,
 }
 
-/// 表示 `watching` の見張りがすること。`current` は今の表示の番号。
+/// What the watcher of showing `watching` does. `current` is the number of the current showing.
 ///
-/// パネルがキーウインドウでない時は、キー入力を取らない。ユーザーが他のアプリへ移った後かもしれず、
-/// 取ればそのアプリから奪うことになる。フォーカスを失った通知より先に見張りが動くことがあるので、
-/// 通知で見張りを止めるだけでは防げない。表示した時にキーウインドウになれなかった場合もここでは取り直さず、
-/// ユーザーがホットキーをもう一度押すかウインドウをクリックするのに任せる。
+/// When the panel is not the key window, it does not take key input. The user may have moved to
+/// another app, and taking it would steal it from that app. The watcher can run before the
+/// notification of losing the focus, so stopping the watcher on the notification alone does not
+/// prevent this. If it could not become the key window when shown, it does not take it again here
+/// either, and leaves it to the user to press the hotkey again or click the window.
 ///
-/// Siri の入力ウインドウは、パネルがキーウインドウだと答えていてもキー入力を奪うので、出ている間はいつでも片付ける。
-/// first responder が違うだけの状態を直すのは `verifying_keys` (表示の直後) の間だけ
+/// Siri's input window takes key input even when the panel answers that it is the key window, so it
+/// is cleared away at any time while it is shown.
+/// Fixing a state where only the first responder is wrong is done only during `verifying_keys`
+/// (right after showing)
 pub fn watch_step(
     watching: u64,
     current: u64,
@@ -172,7 +180,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_is_never_taken_while_the_panel_is_not_the_key_window() {
-        // Act / Assert: ユーザーが他のアプリへ移った後かもしれない
+        // Act / Assert: the user may have moved to another app
         assert_eq!(watch_step(2, 2, true, NOT_KEY), WatchStep::Nothing);
         assert_eq!(watch_step(2, 2, false, NOT_KEY), WatchStep::Nothing);
         assert_eq!(

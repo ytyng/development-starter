@@ -1,52 +1,52 @@
 name: Release
 
-# リリースは main の src-tauri/tauri.conf.json の version で決まる。version を変えて
-# main に載せればリリースされ、変えなければ何度 push しても何も起きない。
-# (package.json / src-tauri/Cargo.toml の version も同じ値に揃えて上げる)
+# A release is decided by the version in src-tauri/tauri.conf.json on main. Change the version and
+# land it on main and it is released; leave it unchanged and nothing happens however many times you push.
+# (raise the version in package.json / src-tauri/Cargo.toml to the same value too)
 #
-# 実行可否を決めるのは diff ではなく「その version がリリース済みか」。squash / rebase /
-# 直 push で diff は変わるが結果は変わらない (冪等)。path フィルターを付けないのも
-# 同じ理由で、bump が想定外の形で入っても取りこぼさないため。
+# Whether to run is decided not by the diff but by "is that version released already". Squash / rebase /
+# a direct push change the diff but not the result (idempotent). No path filter is set for the
+# same reason: so that a bump is not missed even if it comes in an unexpected form.
 #
-# 構成は cyberneura/astragal の release.yml と同じ (macOS の dmg と Windows の NSIS インストーラーを 1 つの Release に上げる)。
+# The structure is the same as cyberneura/astragal's release.yml (uploads the macOS dmg and the Windows NSIS installer to one Release).
 on:
   push:
     branches: [main]
-  # PR では test ジョブだけが走る (plan 以降は if で止めてある)。門番のテストを
-  # マージ前に同じ定義で回すためで、リリース経路とテストの内容がずれない。
+  # On a PR only the test job runs (plan and later are stopped by if). This runs the gatekeeping tests
+  # with the same definition before merging, so the release path and the tests do not drift apart.
   pull_request:
-  # version は正しいのに、その時の run が (Secret の未登録や API の一時障害等で) 失敗した
-  # 場合の再実行用。同じ判定を通るので、公開済みの version をもう一度出すことはできない。
+  # For rerunning when the version is right but that run failed (because a Secret was not registered, a
+  # temporary API failure, etc.). It goes through the same check, so a published version cannot be released again.
   workflow_dispatch:
 
-# 既定は権限なし。必要な job にだけ与える。特に test は PR が持ち込んだコードを
-# 実行するので contents: read までしか渡さない (同一リポジトリからの PR では
-# GITHUB_TOKEN が write を持ちうるため、ここを既定に任せない)。
+# No permissions by default; grant them only to the jobs that need them. In particular test runs code a PR
+# brings in, so it gets no more than contents: read (on a PR from the same repository
+# GITHUB_TOKEN can have write, so this is not left to the default).
 permissions: {}
 
-# 同時に走らないよう直列化する。1 回の push が 1 つの version に対応するため、
-# キャンセルされた run の version は (bump コミットは main に載ったまま) 永久に
-# 公開されない状態になる。それを防ぐために 2 つとも要る:
-#   cancel-in-progress: false — 走行中の run を後発でキャンセルしない。
-#   queue: max — pending も最大 100 件まで積む。既定の `queue: single` は
-#     「pending は 1 件だけ。新しく queue されたら既存の pending をキャンセルして
-#     置き換える」なので、3 回連続で push すると真ん中の version が消える。
-# (queue: max と cancel-in-progress: true の併用は validation error になる)
+# Serialized so that runs do not run at the same time. One push corresponds to one version, so the version
+# of a cancelled run would stay unpublished forever (with the bump commit still on main).
+# Both of these are needed to prevent that:
+#   cancel-in-progress: false — a later run does not cancel a running one.
+#   queue: max — pending runs are also queued, up to 100. The default `queue: single` is
+#     "only one pending; when a new one is queued, the existing pending one is cancelled and
+#     replaced", so pushing 3 times in a row loses the middle version.
+# (using queue: max together with cancel-in-progress: true is a validation error)
 #
-# PR の検査 run は「1 push = 1 version」の直列化とは無関係なので、リリース用の
-# グループへ入れない。同じグループにすると PR が 1 本走るだけでリリースが pending に
-# 積まれる (cancel-in-progress: false なので待たされ続ける)。
+# PR check runs have nothing to do with the "1 push = 1 version" serialization, so they do not go into
+# the release group. In the same group, a single running PR would put a release into pending
+# (and keep it waiting, since cancel-in-progress is false).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.ref, github.sha) || 'release' }}
   cancel-in-progress: false
   queue: max
 
 jobs:
-  # ビルドに時間をかける前に、その version がまだリリースされていないことだけを
-  # 確かめる。ここが false を返す限り、push のたびに macOS ランナーが動くことはない。
-  # PR ではリリース判定そのものが無意味なので走らせない。この job が skipped に
-  # なると、依存している draft / build / publish も (always() を使っていないので)
-  # skipped になる — PR では test だけが動く。
+  # Before spending time on the build, only check that the version has not been released
+  # yet. As long as this returns false, the macOS runner does not start on every push.
+  # On a PR the release check itself is meaningless, so it does not run. When this job is
+  # skipped, draft / build / publish, which depend on it, are skipped too (they do not use always())
+  # — on a PR only test runs.
   plan:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -57,9 +57,9 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.decide.outputs.release }}
     steps:
-      # dispatch は自分の ref を指定できる。未公開 version を載せたブランチが、
-      # そのブランチの内容でリリースされてしまわないようにする (push では main 以外
-      # 起こり得ないが、dispatch では起こる)。
+      # dispatch can specify its own ref. Make sure a branch carrying an unpublished version is not
+      # released with that branch's contents (with push nothing other than main can
+      # happen, but with dispatch it can).
       - name: Refuse to release from anywhere but main
         if: github.ref != 'refs/heads/main'
         env:
@@ -73,8 +73,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # tauri.conf.json の version を読む。package.json / Cargo.toml などとずれていたら
-      # ここで落とす (draft を作る前に止める)
+      # Read the version in tauri.conf.json. If it differs from package.json / Cargo.toml etc.,
+      # fail here (stop before creating the draft)
       - name: Read version
         id: version
         run: |
@@ -92,12 +92,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # このエンドポイントが答えるのは公開済みの Release だけ (draft にはまだ tag が
-          # 無いので見つからない)。それがここで訊きたいことでもある: 失敗した run が
-          # 残した draft は、同じ version で再実行して埋め直す。
+          # This endpoint answers only for published Releases (a draft has no tag yet,
+          # so it is not found). That is also what we want to ask here: a draft left by a failed run
+          # is filled in again by rerunning with the same version.
           #
-          # 404 だけを「未リリース」と読む。rate limit や障害をそう読むと、公開済みの
-          # version をもう一度ビルドして publish ジョブが二重に公開しにいく。
+          # Read only 404 as "not released". Reading a rate limit or an outage that way would build a published
+          # version again, and the publish job would try to publish it twice.
           status=$(gh api "repos/${GH_REPO}/releases/tags/v${VERSION}" \
             --silent --include 2>/dev/null | head -n 1 | awk '{print $2}' || true)
           case "$status" in
@@ -115,10 +115,10 @@ jobs:
               ;;
           esac
 
-      # 署名・公証の Secret が欠けていても build ジョブ (証明書のインポートか dmg の公証) で
-      # 落ちるが、それは draft を作った後になる。ここ (draft を作る前) で落とすのは、
-      # Secret の登録前に version を上げた時に、空の draft Release を残さないため。
-      # 登録した後は workflow_dispatch で再実行する。
+      # Even if a signing / notarization Secret is missing, the build job fails (importing the certificate or notarizing the dmg),
+      # but only after the draft has been created. Failing here (before creating the draft) is so that
+      # raising the version before the Secrets are registered does not leave an empty draft Release.
+      # After registering them, rerun with workflow_dispatch.
       - name: Check signing and notarization secrets
         if: steps.decide.outputs.release == 'true'
         env:
@@ -142,25 +142,25 @@ jobs:
           fi
           echo "All signing and notarization secrets are present."
 
-  # リリースビルドの門番。方針: cyberneura/cyberneura-github-actions の
+  # The gatekeeper of the release build. Policy: cyberneura/cyberneura-github-actions'
   # docs/build-requires-tests.md
   #
-  # runs-on を build と同じ macOS / Windows にしてあるのは方針のルール 4 による
-  # (OS ごとの cfg のコードは、その OS でしかコンパイルされない)。
+  # runs-on is the same macOS / Windows as build because of rule 4 of the policy
+  # (code under a per-OS cfg is compiled only on that OS).
   test:
-    # push / dispatch では、実際にリリースする version の時だけ走らせる。plan を
-    # 通さず無条件に走らせると、リリースを伴わない main への push のたびに macOS
-    # ランナーが動く — plan を置いた目的そのものが無くなる。
-    # PR では plan が skipped になり、既定ではこの job も道連れで skipped になる
-    # ので、!cancelled() で自動スキップを外してからイベント名で判定する
-    # (plan が失敗した時は needs.plan.result で止まる)。
+    # On push / dispatch, run only for a version that is actually released. Running it
+    # unconditionally without going through plan would start the macOS runner on every push to main
+    # that comes with no release — the very purpose of having plan would be gone.
+    # On a PR plan is skipped, and by default this job would be skipped along with it,
+    # so !cancelled() removes the automatic skip and then the event name decides
+    # (when plan fails, it stops on needs.plan.result).
     needs: plan
     if: >-
       ${{ !cancelled()
           && (github.event_name == 'pull_request'
               || (needs.plan.result == 'success'
                   && needs.plan.outputs.release == 'true')) }}
-    # 片方の OS が落ちても、もう片方の結果は見たいので止めない
+    # Even if one OS fails, we still want to see the other's result, so do not stop it
     strategy:
       fail-fast: false
       matrix:
@@ -181,8 +181,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # ビルド用ではないので universal 用の 2 アーキは要らない。ホストターゲットで
-      # テストする。
+      # This is not for the build, so the 2 architectures for universal are not needed. Test with
+      # the host target.
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         with:
@@ -193,7 +193,7 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      # version を上げる PR で、ファイルの上げ忘れをマージ前に見つける (plan と同じ検査)
+      # On a PR that raises the version, find a file left un-bumped before merging (the same check as plan)
       - name: Check versions match
         run: node scripts/check-versions.mjs
 
@@ -206,8 +206,8 @@ jobs:
       - name: Run frontend tests
         run: npm test
 
-      # cargo test でも build.rs は走る。tauri-build は frontendDist (../build) が
-      # 実在しないとアプリのコードへ到達する前に落ちるので、先にフロントを作る。
+      # build.rs also runs in cargo test. tauri-build fails before reaching the app's code unless frontendDist (../build)
+      # exists, so build the frontend first.
       - name: Build frontend
         run: npm run build
 
@@ -239,14 +239,14 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/generate-third-party-notices.sh --check
 
-  # 成果物を上げる先の draft Release を、ビルドの前に 1 つだけ用意する。
-  # build は OS ごとの matrix なので、各 leg が自分で draft を作ると draft が 2 つできる。
-  # ここで作った 1 つを releaseId で渡す。
+  # Prepare exactly one draft Release to upload the artifacts to, before the build.
+  # build is a per-OS matrix, so if each leg created its own draft there would be two drafts.
+  # The one created here is passed by releaseId.
   #
-  # 失敗した run が残した draft は再利用し、target_commitish をこの run の commit に
-  # 直す (draft を最初に作った run の commit のまま公開すると、tag が中身と食い違う)。
+  # A draft left by a failed run is reused, and its target_commitish is set to this run's commit
+  # (publishing it with the commit of the run that first created the draft would make the tag disagree with the contents).
   draft:
-    # test を通らないうちは draft を作らない (失敗するたびに空の draft が残るため)。
+    # Do not create a draft until test passes (otherwise every failure leaves an empty draft).
     needs: [plan, test]
     if: github.event_name != 'pull_request' && needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
@@ -263,8 +263,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.plan.outputs.version }}
         run: |
-          # draft は tag からは引けない (releases/tags/<tag> は 404 を返す) ので一覧から探す。
-          # contents: write のトークンなら一覧に draft も含まれる。
+          # A draft cannot be looked up by tag (releases/tags/<tag> returns 404), so search the list.
+          # With a contents: write token the list includes drafts too.
           found=$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
             --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"')
           published=$(printf '%s\n' "$found" | awk '$2 == "false" { n++ } END { print n + 0 }')
@@ -274,15 +274,15 @@ jobs:
             echo "::error::${TAG} is already published, but plan decided to release it. Not touching it."
             exit 1
           fi
-          # どれに上げるべきかを決められない。黙って 1 つ選ぶと、残りの draft と成果物が
-          # 分かれたまま公開される。不要な draft を消してから再実行する。
+          # We cannot decide which one to upload to. Silently picking one would publish it with the
+          # artifacts split from the other drafts. Delete the unneeded drafts and rerun.
           if [ "$draft_count" -gt 1 ]; then
             echo "::error::found ${draft_count} draft releases for ${TAG} (ids: $(echo $drafts)). Delete all but one, then re-run."
             exit 1
           fi
           if [ "$draft_count" -eq 1 ]; then
             id="$drafts"
-            # 名前と prerelease も作成時と同じ値に揃える (手で触られた draft をそのまま公開しない)
+            # Set the name and prerelease to the same values as at creation too (do not publish a draft someone edited by hand as is)
             gh api -X PATCH "repos/${GH_REPO}/releases/${id}" \
               -f name="development-starter ${TAG}" -F prerelease=false \
               -f target_commitish="${GITHUB_SHA}" --silent
@@ -301,14 +301,14 @@ jobs:
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
   build:
-    # test を通らずにビルドしない。needs は同じ run の job にしか効かないので、
-    # テストを別 workflow に切り出さないこと。
+    # Do not build without passing test. needs works only on jobs in the same run, so
+    # do not split the tests out into another workflow.
     needs: [plan, test, draft]
-    # PR では成果物を作らない (Apple の証明書を PR のコードに触らせないためでもある)。
+    # On a PR no artifacts are made (this is also so that PR code does not touch the Apple certificate).
     if: github.event_name != 'pull_request' && needs.plan.outputs.release == 'true'
-    # macOS: Intel / Apple Silicon 両対応の universal dmg。Developer ID 署名 + 公証 (.app と dmg の両方)。
-    # Windows: x64 の NSIS インストーラー (署名なし)。
-    # 片方が落ちたら publish は走らず、draft のまま残る。
+    # macOS: a universal dmg for both Intel / Apple Silicon. Developer ID signing + notarization (both the .app and the dmg).
+    # Windows: an x64 NSIS installer (unsigned).
+    # If either fails, publish does not run and it stays a draft.
     strategy:
       fail-fast: false
       matrix:
@@ -320,19 +320,19 @@ jobs:
             rust-targets: ''
             content-type: application/octet-stream
     runs-on: ${{ matrix.platform }}
-    # Rust キャッシュが空の状態での universal (2 アーキ) ビルドに加えて、Apple の
-    # 公証サービス待ちが読めないので長めに取る。ハングした時の上限であって通常は
-    # ここまで使わない。
+    # On top of a universal (2-architecture) build with an empty Rust cache, the wait for Apple's
+    # notarization service cannot be predicted, so allow a long time. This is the limit for a hang; normally
+    # it does not use this much.
     timeout-minutes: 90
     permissions:
       contents: write
     steps:
-      # persist-credentials: false — checkout が write 権限の GITHUB_TOKEN を
-      # .git/config に残さないようにする。以降のステップ (npm ci の install
-      # script や third-party action) がそれを拾えないようにするため。
-      # Apple の証明書を扱うジョブなので `uses:` は全て commit SHA に固定する
-      # (改変された action が後のステップの Secret や keychain に触れられるため)。
-      # 更新時は行末の `# v4` 等のコメントを頼りに新しい SHA を調べて置き換える。
+      # persist-credentials: false — keeps checkout from leaving the GITHUB_TOKEN with write permission
+      # in .git/config, so that later steps (npm ci's install
+      # scripts and third-party actions) cannot pick it up.
+      # This job handles the Apple certificate, so every `uses:` is pinned to a commit SHA
+      # (a tampered action could touch the Secrets and the keychain of later steps).
+      # When updating, look up the new SHA using the `# v4` etc. comment at the end of the line and replace it.
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -344,11 +344,11 @@ jobs:
           node-version: 22
           cache: npm
 
-      # SHA は **master 履歴のコミット**を選ぶこと。`stable` / `1.89.0` などの
-      # 生成ブランチの先端 SHA を pin すると、ブランチが進んだ時にその commit が
-      # GC され、以降の run が Rust セットアップ前に落ちる (action の README の
-      # "Choice of full-length commit SHA" 参照)。master SHA を pin する場合は
-      # ref からツールチェインを推測できないので `toolchain` を明示する。
+      # For the SHA, choose **a commit in the master history**. Pinning the tip SHA of a generated
+      # branch such as `stable` / `1.89.0` lets that commit be GC'd when the branch moves on,
+      # and later runs fail before the Rust setup (see "Choice of full-length commit SHA" in the action's
+      # README). When pinning a master SHA, the toolchain cannot be guessed
+      # from the ref, so set `toolchain` explicitly.
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         with:
@@ -363,11 +363,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Developer ID 証明書を一時 keychain にインポートする。tauri CLI も APPLE_CERTIFICATE を
-      # 渡せば自分でインポートするが、Build ステップには APPLE_SIGNING_IDENTITY だけを渡し、
-      # keychain はこのステップで用意する (両方で行うと、同じ証明書が 2 つの keychain に入る)。
-      # keychain のパスワードは使い捨てなので Secret にせずその場で生成する。
-      # (Secret が揃っていることは plan で確認済み)
+      # Import the Developer ID certificate into a temporary keychain. The tauri CLI also imports it itself if given
+      # APPLE_CERTIFICATE, but the Build step gets only APPLE_SIGNING_IDENTITY, and
+      # the keychain is prepared in this step (doing it in both puts the same certificate into 2 keychains).
+      # The keychain password is single-use, so it is generated on the spot instead of being a Secret.
+      # (plan has already checked that the Secrets are all present)
       - name: Import Apple Developer certificate
         if: matrix.platform == 'macos-latest'
         env:
@@ -384,13 +384,13 @@ jobs:
             -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PASSWORD" build.keychain
-          # 検索リストにも入れる。codesign は default keychain ではなく検索リストから
-          # identity を引く。default-keychain だけでも実際には通るが、runner イメージの
-          # 既定に依存しないよう明示する。
+          # Also put it in the search list. codesign looks up the identity in the search list, not the default
+          # keychain. In practice default-keychain alone also works, but this is explicit so as not to depend on the runner image's
+          # defaults.
           security list-keychains -d user -s build.keychain
-          # 検索リスト経由で Developer ID が引けることをここで確認し、駄目なら即失敗させる。
-          # find-identity は identity が **0 件でも exit 0** なので、単に呼ぶだけでは
-          # チェックにならない。grep で判定してビルドの奥で落ちるのを防ぐ。
+          # Check here that the Developer ID can be found through the search list, and fail at once if not.
+          # find-identity exits 0 **even with 0 identities**, so just calling it
+          # is no check. Decide with grep, so it does not fail deep inside the build.
           security find-identity -v -p codesigning
           security find-identity -v -p codesigning | grep -q "Developer ID Application" || {
             echo "Error: no 'Developer ID Application' identity in the keychain search list" >&2
@@ -398,12 +398,12 @@ jobs:
           }
           rm "$RUNNER_TEMP/certificate.p12"
 
-      # tauri CLI を直接叩き、package.json の "tauri" スクリプトを迂回する。
-      # スクリプト側に署名 identity を書く運用になった時に、env で渡した Secret が
-      # インライン代入で上書きされるのを防ぐ (シェルのインライン代入は継承した
-      # env より優先される)。
-      # APPLE_* を渡すと tauri CLI が .app に Developer ID 署名 + 公証 + staple を行い、
-      # dmg にも署名する。dmg の公証はしないので次のステップで行う。
+      # Call the tauri CLI directly, bypassing the "tauri" script in package.json.
+      # If the script ever comes to hold the signing identity, this keeps the Secrets passed through env
+      # from being overwritten by an inline assignment (a shell's inline assignment takes precedence over
+      # the inherited env).
+      # Given APPLE_*, the tauri CLI signs the .app with Developer ID, notarizes and staples it, and
+      # also signs the dmg. It does not notarize the dmg, so the next step does.
       - name: Build (sign and notarize the app)
         if: matrix.platform == 'macos-latest'
         env:
@@ -413,8 +413,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npx tauri build --target universal-apple-darwin --bundles dmg
 
-      # dmg を公証しないと、ダウンロードした dmg が Gatekeeper の検査 (spctl --type open) で
-      # rejected (Unnotarized Developer ID) になる。中の .app は公証済みでも、dmg は別に要る。
+      # Unless the dmg is notarized, a downloaded dmg is rejected (Unnotarized Developer ID) by the Gatekeeper check
+      # (spctl --type open). Even if the .app inside is notarized, the dmg needs it separately.
       - name: Notarize the dmg
         if: matrix.platform == 'macos-latest'
         id: dmg
@@ -424,8 +424,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          # target/ は rust-cache で復元されるので、前の version の dmg が残っていても
-          # 拾わないよう version で絞り、ちょうど 1 つであることを確かめる。
+          # target/ is restored by rust-cache, so narrow down by version so as not to pick up a dmg of a previous
+          # version that may remain, and check that there is exactly one.
           shopt -s nullglob
           dmgs=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*_"${VERSION}"_universal.dmg)
           if [ ${#dmgs[@]} -ne 1 ]; then
@@ -433,8 +433,8 @@ jobs:
             exit 1
           fi
           DMG="${dmgs[0]}"
-          # exit code と status の両方で判定する。submit が非 0 で終わってもステップを
-          # すぐ終わらせず、出力と公証のログ (Invalid の理由) を残してから落とす。
+          # Decide by both the exit code and the status. Even if submit ends non-zero, do not end the step
+          # right away; fail after leaving the output and the notarization log (the reason for Invalid).
           rc=0
           result=$(xcrun notarytool submit "$DMG" \
             --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" \
@@ -455,8 +455,8 @@ jobs:
           spctl --assess --type open --context context:primary-signature -vv "$DMG"
           echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
 
-      # Windows ランナーの既定シェルは PowerShell なので、bash のステップには shell を書く。
-      # Apple の Secret はこの leg に渡さない。
+      # The default shell of the Windows runner is PowerShell, so bash steps specify shell.
+      # The Apple Secrets are not passed to this leg.
       - name: Build the Windows installer
         if: matrix.platform == 'windows-latest'
         id: nsis
@@ -465,7 +465,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           npx tauri build --bundles nsis
-          # dmg と同じく、rust-cache が復元した前の version のインストーラーを拾わない
+          # As with the dmg, do not pick up an installer of a previous version restored by rust-cache
           shopt -s nullglob
           exes=(src-tauri/target/release/bundle/nsis/*_"${VERSION}"_x64-setup.exe)
           if [ ${#exes[@]} -ne 1 ]; then
@@ -474,10 +474,10 @@ jobs:
           fi
           echo "exe=${exes[0]}" >> "$GITHUB_OUTPUT"
 
-      # 上げる直前に、draft がまだ draft のままで、この run の commit を指していることを確かめる。
-      # 失敗した古い run の「Re-run failed jobs」は plan / draft をやり直さず、保存済みの
-      # releaseId に古い commit の成果物を上げる。その間に別の run が同じ version を公開して
-      # いると、公開済みの Release の asset を差し替えてしまう。
+      # Right before uploading, check that the draft is still a draft and points at this run's commit.
+      # "Re-run failed jobs" on an old failed run does not redo plan / draft, and uploads an old commit's
+      # artifacts to the saved releaseId. If another run has published the same version in the meantime,
+      # that would replace the assets of the published Release.
       - name: Confirm the draft still belongs to this run
         shell: bash
         env:
@@ -491,9 +491,9 @@ jobs:
             exit 1
           fi
 
-      # draft ジョブが用意した draft Release に、tag ではなく ID で上げる。
-      # ビルドが途中で失敗しても不完全な Release が公開されないよう、成功後に publish
-      # ジョブで公開する。
+      # Upload to the draft Release prepared by the draft job, by ID instead of tag.
+      # It is published by the publish job after success, so that an incomplete Release is not published
+      # if the build fails partway.
       - name: Upload the dmg / installer to the draft release
         shell: bash
         env:
@@ -505,7 +505,7 @@ jobs:
         run: |
           NAME=$(basename "$ASSET")
           export NAME
-          # 再実行では前の run が上げた同名の asset が残っていて、同じ名前では上げられない。
+          # On a rerun, the same-named assets uploaded by the previous run remain, and the same name cannot be uploaded.
           for id in $(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}/assets?per_page=100" \
             --jq '.[] | select(.name == env.NAME) | .id'); do
             gh api -X DELETE "repos/${GH_REPO}/releases/assets/${id}"
@@ -514,8 +514,8 @@ jobs:
           gh api -X POST "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${NAME}" \
             -H "Content-Type: ${CONTENT_TYPE}" --input "$ASSET" --jq '.browser_download_url'
 
-  # ビルド・アップロードが成功した時のみ draft を公開する。
-  # 失敗した場合は draft のまま残る (不完全な Release は公開されない)。
+  # Publish the draft only when the build and upload succeeded.
+  # If they failed, it stays a draft (an incomplete Release is not published).
   publish:
     needs: [plan, build]
     if: needs.plan.outputs.release == 'true'
@@ -530,8 +530,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          # 公開済みの中で一番新しい version の時だけ Latest にする。古い version の失敗した
-          # run を後から再実行して公開した時に、Latest を巻き戻さないため。
+          # Make it Latest only when it is the newest version among the published ones. This is so that rerunning and
+          # publishing a failed run of an old version later does not roll Latest back.
           newest=$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
             --jq '.[] | select(.draft == false) | .tag_name' | sed 's/^v//' | sort -V | tail -n 1)
           if [ -z "$newest" ] || [ "$(printf '%s\n%s\n' "$newest" "$VERSION" | sort -V | tail -n 1)" = "$VERSION" ]; then

@@ -1,7 +1,8 @@
-// Orca のランタイムのソケットへ直接 RPC を送る。
-// `orca` CLI は呼ぶたびに Electron / Node を起動するので 1 回 0.6〜1.5 秒かかるが、
-// ソケットへの RPC は数 ms で返る。プロトコルは CLI が内部で使っているもの (1 行 1 JSON) で、
-// 公開された API ではない。Orca の更新で変わりうるので、失敗したら呼び出し側が CLI に戻す。
+// Sends RPCs directly to the socket of Orca's runtime.
+// The `orca` CLI starts Electron / Node on every call, so one call takes 0.6–1.5 seconds, but
+// an RPC to the socket returns in a few ms. The protocol is the one the CLI uses internally (one
+// JSON per line) and is not a public API. It can change with Orca updates, so on failure the
+// caller falls back to the CLI.
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::MetadataExt;
@@ -10,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-// 応答が遅い時の上限。Orca は処理中に keepalive の行を送るので、読むたびに延びる
+// The limit for a slow response. Orca sends keepalive lines while working, so it is extended on
+// every read
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq)]
@@ -21,7 +23,7 @@ pub struct Client {
 }
 
 impl Client {
-    // Orca が起動時に書くメタデータから、ソケットと認証トークンを読む
+    // Reads the socket and the auth token from the metadata Orca writes at startup
     pub fn load() -> Result<Client, String> {
         let path = metadata_path();
         let text = std::fs::read_to_string(&path)
@@ -30,8 +32,8 @@ impl Client {
             .map_err(|e| format!("Invalid JSON in {}: {}", path.display(), e))?;
         let client = parse_metadata(&metadata)
             .ok_or_else(|| format!("No unix transport or auth token in {}", path.display()))?;
-        // CLI と同じく、他のユーザーが置いたソケットへ認証トークンを送らない
-        // SAFETY: getuid は引数を取らず、失敗しない
+        // As the CLI does, do not send the auth token to a socket placed by another user
+        // SAFETY: getuid takes no arguments and does not fail
         let uid = unsafe { libc::getuid() };
         let dirs = socket_dirs_to_trust(&client.endpoint, uid);
         let private = !dirs.is_empty() && dirs.iter().all(|dir| is_private_dir(dir, uid));
@@ -44,7 +46,7 @@ impl Client {
         Ok(client)
     }
 
-    // 1 リクエストごとに接続する (CLI と同じ)
+    // Connects once per request (as the CLI does)
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         let mut stream = UnixStream::connect(&self.endpoint)
             .map_err(|e| format!("Cannot connect to Orca runtime: {}", e))?;
@@ -93,9 +95,10 @@ fn parse_metadata(metadata: &Value) -> Option<Client> {
     })
 }
 
-// トークンを送る前に、自分だけのものであることを確かめるディレクトリ。
-// ソケットは長いパスを置けないので、Orca は /tmp/.orca-daemon-<uid>/<hash>/ へ移すことがある。
-// 共有の /tmp の下では、CLI と同じく 2 段とも確かめる (上の段を他人が持つと、下の段を入れ替えられる)
+// The directories to check before sending the token, to make sure they are ours alone.
+// A socket cannot have a long path, so Orca sometimes moves it to /tmp/.orca-daemon-<uid>/<hash>/.
+// Under the shared /tmp, both levels are checked, as the CLI does (if someone else owns the upper
+// level, they can swap the lower one)
 fn socket_dirs_to_trust(endpoint: &Path, uid: u32) -> Vec<PathBuf> {
     let Some(parent) = endpoint.parent() else {
         return Vec::new();
@@ -110,7 +113,7 @@ fn socket_dirs_to_trust(endpoint: &Path, uid: u32) -> Vec<PathBuf> {
     dirs
 }
 
-// 自分が持ち主で、他のユーザーが読み書きできないディレクトリか
+// Whether the directory is owned by us and cannot be read or written by other users
 fn is_private_dir(dir: &Path, uid: u32) -> bool {
     let Ok(metadata) = std::fs::symlink_metadata(dir) else {
         return false;
@@ -118,8 +121,8 @@ fn is_private_dir(dir: &Path, uid: u32) -> bool {
     metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0
 }
 
-// `status.get` の結果で、Orca のウインドウが出ているか。
-// `orca open` もこれが available になるまで待つ (ウインドウが無ければ Orca に出させる)
+// Whether Orca's window is shown, from the result of `status.get`.
+// `orca open` also waits until this is available (if there is no window, it makes Orca show one)
 pub fn desktop_window_is_available(status: &Value) -> bool {
     status["desktopWindowStatus"].as_str() == Some("available")
 }
@@ -156,7 +159,7 @@ fn read_response(
         if frame["id"].as_str() != Some(id) {
             return Err(format!("mismatched response id: {}", frame["id"]));
         }
-        // メタデータを読んだ後に Orca が再起動した
+        // Orca restarted after the metadata was read
         if let (Some(expected), Some(actual)) = (runtime_id, frame["_meta"]["runtimeId"].as_str()) {
             if expected != actual {
                 return Err("Orca runtime changed while the request was in flight".to_string());
@@ -170,7 +173,7 @@ fn read_response(
     Err("Orca closed the connection before responding".to_string())
 }
 
-// `repo.list` の結果に、このパスのリポジトリがあるか
+// Whether the result of `repo.list` has a repository at this path
 pub fn repo_is_registered(repo_list: &Value, project_path: &str) -> bool {
     repo_list["repos"].as_array().is_some_and(|repos| {
         repos
@@ -313,7 +316,7 @@ mod tests {
         std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
         let shared = temp_dir("shared");
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // SAFETY: getuid は引数を取らず、失敗しない
+        // SAFETY: getuid takes no arguments and does not fail
         let uid = unsafe { libc::getuid() };
         // Act
         let results = [

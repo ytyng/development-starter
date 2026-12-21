@@ -1,5 +1,5 @@
 #!/bin/sh
-# 署名・公証した .app を /Applications に入れる。常駐中のアプリは止めず、次回起動から新版になる。
+# Puts the signed and notarized .app into /Applications. A running instance is not stopped; the new version takes effect from the next launch.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -13,17 +13,17 @@ bundle="$PWD/src-tauri/target/release/bundle/macos/${product_name}.app"
 dest="$DEST_DIR/${product_name}.app"
 [ "$bundle" != "$dest" ] || { echo "Build and installation directories must differ." >&2; exit 1; }
 
-# ビルドに数分かかるので、公証の認証情報が無いならビルド前に落とす。
+# The build takes several minutes, so fail before building if there are no notarization credentials.
 xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" --output-format json >/dev/null
 (
-  # APPLE_* があると tauri build 自身も公証を走らせ、下の notarize-app.sh と二重になる。
+  # With APPLE_* set, tauri build also runs notarization itself, duplicating notarize-app.sh below.
   unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
   APPLE_SIGNING_IDENTITY="$SIGN_IDENTITY" CARGO_TARGET_DIR="$PWD/src-tauri/target" \
     npm exec -- tauri build --bundles app --config '{"bundle":{"macOS":{"hardenedRuntime":true}}}'
 )
 bash scripts/notarize-app.sh "$bundle" "$NOTARY_PROFILE" "$SIGN_IDENTITY"
 
-# 同じボリューム内の staging から mv することで、/Applications に中途半端な .app が見える瞬間を作らない。
+# Moving from a staging directory on the same volume avoids any moment where a half-copied .app is visible in /Applications.
 staging="$(mktemp -d "$DEST_DIR/.notarized-deploy.XXXXXX")"
 cleanup() {
   if [ ! -e "$dest" ] && [ ! -L "$dest" ] && [ -e "$staging/previous.app" ]; then

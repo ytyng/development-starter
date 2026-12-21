@@ -1,9 +1,10 @@
-//! ホットキーの文字列 (`ctrl+alt+space`) を作る・読む・表示用にする。
+//! Makes, reads and formats for display the hotkey strings (`ctrl+alt+space`).
 
 use serde::{Deserialize, Serialize};
 use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 
-/// 設定ウインドウで選ぶ組み合わせ。`key` はキーの名前 (`space` / `a` / `1` / `f5` / `arrowup` など)
+/// The combination chosen in the settings window. `key` is the key's name (`space` / `a` / `1` /
+/// `f5` / `arrowup` and so on)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Combination {
     pub key: String,
@@ -13,7 +14,7 @@ pub struct Combination {
     pub cmd: bool,
 }
 
-// 修飾キーの表記は OS のキーボードの刻印に合わせる
+// The modifier key names follow the legends on the OS's keyboards
 #[cfg(target_os = "macos")]
 pub const ALT_LABEL: &str = "Option";
 #[cfg(not(target_os = "macos"))]
@@ -23,7 +24,7 @@ pub const SUPER_LABEL: &str = "Cmd";
 #[cfg(not(target_os = "macos"))]
 pub const SUPER_LABEL: &str = "Win";
 
-/// 選んだ組み合わせを、設定ファイルに書く文字列にする
+/// Turns the chosen combination into the string written in the settings file
 pub fn to_text(combination: &Combination) -> String {
     let mut tokens: Vec<String> = [
         (combination.ctrl, "ctrl"),
@@ -39,7 +40,8 @@ pub fn to_text(combination: &Combination) -> String {
     tokens.join("+")
 }
 
-/// 登録するホットキーを、設定ウインドウで選ぶ形にする。`to_text` の逆
+/// Turns the hotkey to register into the form chosen in the settings window. The inverse of
+/// `to_text`
 pub fn combination(shortcut: &Shortcut) -> Combination {
     Combination {
         key: key_name(&shortcut.key.to_string()).to_lowercase(),
@@ -50,7 +52,7 @@ pub fn combination(shortcut: &Shortcut) -> Combination {
     }
 }
 
-/// ホットキーを読む。普通の文字入力で発火する組み合わせは断る
+/// Reads a hotkey. Combinations that fire during ordinary text input are refused
 pub fn parse(hotkey: &str) -> Result<Shortcut, String> {
     let shortcut = hotkey
         .parse::<Shortcut>()
@@ -63,7 +65,7 @@ pub fn parse(hotkey: &str) -> Result<Shortcut, String> {
     Ok(shortcut)
 }
 
-/// 画面に出す表記 (`Ctrl+Option+Space`)
+/// The notation shown on screen (`Ctrl+Option+Space`)
 pub fn label(shortcut: &Shortcut) -> String {
     let mut tokens: Vec<String> = [
         (Modifiers::CONTROL, "Ctrl"),
@@ -79,7 +81,7 @@ pub fn label(shortcut: &Shortcut) -> String {
     tokens.join("+")
 }
 
-/// `KeyA` → `A`、`Digit1` → `1`。それ以外 (`Space` / `F5` / `ArrowUp`) はそのまま
+/// `KeyA` → `A`, `Digit1` → `1`. Anything else (`Space` / `F5` / `ArrowUp`) is left as is
 fn key_name(code: &str) -> &str {
     ["Key", "Digit"]
         .iter()
@@ -88,7 +90,7 @@ fn key_name(code: &str) -> &str {
         .unwrap_or(code)
 }
 
-/// `KeyboardEvent.code` のうち、記号を入力するキー
+/// The `KeyboardEvent.code` values of the keys that input symbols
 const PUNCTUATION_KEYS: [&str; 14] = [
     "Backquote",
     "Minus",
@@ -106,18 +108,21 @@ const PUNCTUATION_KEYS: [&str; 14] = [
     "IntlYen",
 ];
 
-/// 文字・数字・記号を入力するキーか。テンキーは Enter 以外が数字か記号
+/// Whether the key inputs a letter, digit or symbol. On the numeric keypad every key but Enter is a
+/// digit or a symbol
 fn types_a_character(key: &str) -> bool {
     key_name(key).len() == 1
         || PUNCTUATION_KEYS.contains(&key)
         || (key.starts_with("Numpad") && key != "NumpadEnter")
 }
 
-/// 普通の文字入力で押す組み合わせでないか。
-/// - Ctrl か Cmd があればよい
-/// - Option だけ (Shift 付きも含む) の時、文字・数字・記号のキーは断る。macOS では `Option+N` などが文字の入力になる。
-///   `Option+Space` も文字 (改行しない空白) を入力するが、ランチャーのホットキーとして広く使われているので通す
-/// - 修飾キーが無いか Shift だけ (`shift+a` = 大文字の A) の時は、F キーだけを通す
+/// Whether the combination is not one pressed for ordinary text input.
+/// - Ctrl or Cmd is enough
+/// - With Option only (including with Shift), letter, digit and symbol keys are refused. On macOS
+///   `Option+N` and the like input characters.
+///   `Option+Space` also inputs a character (a non-breaking space), but it is let through because
+///   it is widely used as a launcher hotkey
+/// - With no modifier or Shift only (`shift+a` = capital A), only F keys are let through
 fn fires_only_on_purpose(shortcut: &Shortcut) -> bool {
     if shortcut
         .mods
@@ -133,7 +138,8 @@ fn fires_only_on_purpose(shortcut: &Shortcut) -> bool {
         .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// ライブラリのエラー文から、ライブラリへの報告の依頼 (ユーザーには関係ない) を落とす
+/// Drops, from the library's error text, the request to report to the library (irrelevant to the
+/// user)
 fn reason(error: &str) -> String {
     match error.split_once(", if you feel like it should be") {
         Some((head, _)) => head.to_string(),
@@ -229,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_hotkey_turns_back_into_the_combination_it_was_made_from() {
-        // Arrange: 設定ウインドウの選択肢に使うキーの名前
+        // Arrange: the key names used for the choices in the settings window
         let keys = [
             "space",
             "enter",
@@ -293,7 +299,7 @@ mod tests {
 
     #[test]
     fn option_alone_is_refused_for_keys_that_type_a_character() {
-        // Act / Assert: macOS では Option + 文字キーが文字の入力になる
+        // Act / Assert: on macOS Option + a letter key inputs a character
         assert!(parse("alt+n").is_err());
         assert!(parse("alt+shift+n").is_err());
         assert!(parse("alt+1").is_err());

@@ -1,6 +1,6 @@
 [package]
 name = "development-starter"
-version = "0.8.0"
+version = "0.8.1"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -27,8 +27,8 @@ tauri-plugin-process = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
-# tauri 2.8 で使える最後の版に固定する。これより新しい版は tauri 2.10 以降を要求し、tauri 2.10 は
-# tauri-runtime と tauri-runtime-wry がコンパイルできない組み合わせに解決される
+# Pinned to the last versions usable with tauri 2.8. Newer versions require tauri 2.10 or later, and with
+# tauri 2.10, tauri-runtime and tauri-runtime-wry resolve to a combination that does not compile
 tauri-plugin-global-shortcut = "=2.3.1"
 tauri-plugin-autostart = "=2.5.1"
 
