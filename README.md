@@ -14,6 +14,11 @@ Windows では次のとおり動く。
 - 次の機能は無い: VSCode で開いているプロジェクトのハイライト、Orca の Recent 順の先頭への移動と前面化、フルスクリーンのアプリの上への表示
 - インストーラーは署名していないので、実行時に SmartScreen の警告が出る
 
+## About, quitting
+
+- **About development-starter** in the menu bar (tray) icon's menu shows the version and the time of the build, in the local time zone of your machine.
+- On macOS, Command+Q asks before quitting (a sheet on the Settings / About / Third-Party Licenses window; a separate alert from the launcher window). Press Command+Q again on the sheet, or choose Quit, to quit. Quit development-starter in the menu bar icon's menu quits without asking.
+
 ## インストール・ビルド
 
 ### 開発環境のセットアップ
@@ -102,3 +107,16 @@ JSON形式で入力を受け取り、各オブジェクトの`label`と`text`フ
 ## ライセンス
 
 MIT License。[LICENSE](LICENSE) を参照。
+
+## Third-party licenses
+
+The licenses of the open source libraries that development-starter bundles (npm packages in the web view, Rust crates, statically linked native libraries, and what the Windows installer embeds) are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). In the app, choose **Third-Party Licenses** in the menu bar (tray) icon's menu, directly below About; it shows development-starter's own license first.
+
+After adding or upgrading a dependency (npm or Cargo), or changing a file in `static/`, regenerate the file and commit it:
+
+```shell
+cargo install cargo-about --version 0.9.2 --locked --features cli   # once
+npm run notices
+```
+
+The PR CI runs `bash scripts/generate-third-party-notices.sh --check` and fails when the committed file is out of date.

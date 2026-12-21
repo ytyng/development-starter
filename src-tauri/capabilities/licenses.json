@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "licenses",
+  "description": "Capability for the Third-Party Licenses window (it only reads the license texts)",
+  "windows": [
+    "licenses"
+  ],
+  "permissions": [
+    "allow-third-party-notices"
+  ]
+}
