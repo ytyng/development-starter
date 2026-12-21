@@ -1,9 +1,10 @@
 [package]
 name = "development-starter"
-version = "0.7.5"
+version = "0.8.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
+license = "MIT"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -32,8 +33,16 @@ tauri-plugin-global-shortcut = "=2.3.1"
 tauri-plugin-autostart = "=2.5.1"
 
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
+# localtime_r for the time zone abbreviation in About (about.rs), and the macOS code in lib.rs
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# block2 and the "block2" feature of objc2-app-kit: the Command+Q key monitor (quit.rs), at the versions tao already uses
+block2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSScreen", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSEvent", "NSResponder", "NSScreen", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry"] }
+# The Command+Q question (quit.rs) is a native sheet / alert. 2.4.2 is the last release that works with
+# tauri 2.8 (2.5 needs tauri 2.9.3); Cargo.lock also keeps tauri-plugin-fs at 2.4.4 for the same reason
+tauri-plugin-dialog = "=2.4.2"

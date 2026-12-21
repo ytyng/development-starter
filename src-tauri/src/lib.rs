@@ -13,18 +13,26 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+mod about;
 mod config;
 mod hotkey;
+mod notices;
 #[cfg(target_os = "macos")]
 mod orca_rpc;
 #[cfg(target_os = "macos")]
 mod panel;
 mod placement;
+#[cfg(target_os = "macos")]
+mod quit;
 mod settings;
 mod showing;
 use config::DirectoryConfig;
 use settings::Settings;
 use showing::Showing;
+
+/// The label of the main window (the launcher; a panel on macOS)
+#[cfg(target_os = "macos")]
+pub(crate) const MAIN_WINDOW: &str = "main";
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProjectItem {
@@ -318,8 +326,8 @@ fn hide_main_window(app: &AppHandle) {
 
 #[cfg(target_os = "macos")]
 fn order_out(app: &AppHandle, window: &tauri::WebviewWindow) {
-    // アプリごと隠すと設定ウインドウも隠れるので、開いている間はメインウインドウだけを消す
-    let settings_open = is_settings_window_open(app);
+    // アプリごと隠すと設定ウインドウ等も隠れるので、開いている間はメインウインドウだけを消す
+    let settings_open = is_app_window_open(app);
     if app.state::<AppState>().is_panel.load(Ordering::SeqCst) {
         if let Ok(ns_window) = window.ns_window() {
             // SAFETY: このウインドウは起動時にパネルにしてあり、アプリの終了まで閉じない。ここはメインスレッド
@@ -406,12 +414,23 @@ fn apply_hotkey(app: &AppHandle) {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let about = MenuItem::with_id(
+        app,
+        "about",
+        "About development-starter",
+        true,
+        None::<&str>,
+    )?;
+    let licenses = MenuItem::with_id(app, "licenses", "Third-Party Licenses", true, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "Show development-starter", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings\u{2026}", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit development-starter", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
+            &about,
+            &licenses,
+            &PredefinedMenuItem::separator(app)?,
             &show,
             &settings,
             &PredefinedMenuItem::separator(app)?,
@@ -423,7 +442,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => on_main_thread(app, show_main_window),
-            "settings" => on_main_thread(app, show_settings_window),
+            "settings" => on_main_thread(app, |app| show_app_window(app, &SETTINGS_WINDOW)),
+            "about" => on_main_thread(app, |app| show_app_window(app, &ABOUT_WINDOW)),
+            "licenses" => on_main_thread(app, |app| show_app_window(app, &LICENSES_WINDOW)),
             "quit" => app.exit(0),
             _ => {}
         });
@@ -458,23 +479,62 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-const SETTINGS_WINDOW: &str = "settings";
+/// A normal (non-panel) window that the tray menu opens: Settings, About and Third-Party Licenses.
+struct AppWindow {
+    label: &'static str,
+    /// The SvelteKit route
+    route: &'static str,
+    title: &'static str,
+    width: f64,
+    height: f64,
+    resizable: bool,
+}
 
-// 設定ウインドウを表示する。通常のウインドウで、最初に開く時に作り、閉じる時は隠して次に使い回す
+const SETTINGS_WINDOW: AppWindow = AppWindow {
+    label: "settings",
+    route: "settings",
+    title: "development-starter Settings",
+    width: 620.0,
+    height: 400.0,
+    resizable: false,
+};
+
+const ABOUT_WINDOW: AppWindow = AppWindow {
+    label: "about",
+    route: "about",
+    title: "About development-starter",
+    width: 360.0,
+    height: 240.0,
+    resizable: false,
+};
+
+const LICENSES_WINDOW: AppWindow = AppWindow {
+    label: "licenses",
+    route: "licenses",
+    title: "Third-Party Licenses",
+    width: 760.0,
+    height: 600.0,
+    resizable: true,
+};
+
+#[cfg(target_os = "macos")]
+const APP_WINDOWS: [&AppWindow; 3] = [&SETTINGS_WINDOW, &ABOUT_WINDOW, &LICENSES_WINDOW];
+
+// 設定ウインドウ等を表示する。通常のウインドウで、最初に開く時に作り、閉じる時は隠して次に使い回す
 // (開くたびに作って破棄すると、閉じたウインドウの実体が残り続けた)。メインスレッドから呼ぶこと
-fn show_settings_window(app: &AppHandle) {
+fn show_app_window(app: &AppHandle, spec: &AppWindow) {
     // メインウインドウは他のウインドウより手前に出るので、出したままだと設定ウインドウに被さる
     hide_main_window(app);
-    let window = match app.get_webview_window(SETTINGS_WINDOW) {
+    let window = match app.get_webview_window(spec.label) {
         Some(window) => {
-            // 前に開いた時のページが残っているので、今の設定を読み直させる
-            let _ = window.emit("settings-shown", ());
+            // 前に開いた時のページが残っているので、今の設定を読み直させる (`settings-shown` 等)
+            let _ = window.emit(&format!("{}-shown", spec.label), ());
             window
         }
-        None => match build_settings_window(app) {
+        None => match build_app_window(app, spec) {
             Ok(window) => window,
             Err(error) => {
-                eprintln!("Failed to open the settings window: {}", error);
+                eprintln!("Failed to open the {} window: {}", spec.label, error);
                 return;
             }
         },
@@ -486,31 +546,34 @@ fn show_settings_window(app: &AppHandle) {
     let _ = window.set_focus();
 }
 
-fn build_settings_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+fn build_app_window(app: &AppHandle, spec: &AppWindow) -> tauri::Result<tauri::WebviewWindow> {
     let window = tauri::WebviewWindowBuilder::new(
         app,
-        SETTINGS_WINDOW,
-        tauri::WebviewUrl::App("settings".into()),
+        spec.label,
+        tauri::WebviewUrl::App(spec.route.into()),
     )
-    .title("development-starter Settings")
-    .inner_size(620.0, 400.0)
-    .resizable(false)
-    .maximizable(false)
+    .title(spec.title)
+    .inner_size(spec.width, spec.height)
+    .resizable(spec.resizable)
+    .maximizable(spec.resizable)
     .theme(Some(tauri::Theme::Dark))
     // ページが描かれるまでの白い画面を見せない (メインウインドウの backgroundColor と同じ色)
     .background_color(tauri::window::Color(0x10, 0x18, 0x28, 0xff))
     .build()?;
     let app_handle = app.clone();
-    let settings_window = window.clone();
+    let this_window = window.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             // この後アプリごと隠すので、メインウインドウが出ていたら先に隠して、表示中の状態を残さない
             hide_main_window(&app_handle);
-            let _ = settings_window.hide();
-            // アプリがアクティブなままウインドウが無くなると、キー入力がどこにも届かない。アプリごと隠して前のアプリへ返す
+            let _ = this_window.hide();
+            // アプリがアクティブなままウインドウが無くなると、キー入力がどこにも届かない。アプリごと隠して前のアプリへ返す。
+            // Another of these windows that is still open would be hidden with the app, so keep the app then
             #[cfg(target_os = "macos")]
-            let _ = app_handle.hide();
+            if !is_app_window_open(&app_handle) {
+                let _ = app_handle.hide();
+            }
             #[cfg(not(target_os = "macos"))]
             let _ = &app_handle;
         }
@@ -518,10 +581,15 @@ fn build_settings_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow>
     Ok(window)
 }
 
+/// Whether one of the normal windows (Settings, About, Third-Party Licenses) is still open: on screen
+/// or minimized to the Dock (macOS reports a minimized window as not visible)
 #[cfg(target_os = "macos")]
-fn is_settings_window_open(app: &AppHandle) -> bool {
-    app.get_webview_window(SETTINGS_WINDOW)
-        .is_some_and(|window| window.is_visible().unwrap_or(false))
+fn is_app_window_open(app: &AppHandle) -> bool {
+    APP_WINDOWS.iter().any(|spec| {
+        app.get_webview_window(spec.label).is_some_and(|window| {
+            window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false)
+        })
+    })
 }
 
 // 設定ウインドウに渡す今の設定
@@ -1561,7 +1629,32 @@ pub fn run() {
         }
     };
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Command+Q asks first (quit.rs): the default menu's Quit gives way to an item without the shortcut.
+    // The default menu stays otherwise (its Edit items give the web views Cmd+C / Cmd+V and the like)
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .menu(|app| {
+            let menu = tauri::menu::Menu::default(app)?;
+            match menu
+                .items()?
+                .first()
+                .and_then(|item| item.as_submenu().cloned())
+            {
+                Some(app_menu) => quit::replace_menu_item(app, &app_menu)?,
+                None => eprintln!(
+                    "development-starter: the default menu has no app menu; its Quit quits without asking"
+                ),
+            }
+            Ok(menu)
+        })
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == quit::MENU_ID {
+                app.exit(0);
+            }
+        });
+    builder
         .on_page_load(move |webview, payload| {
             if webview.label() == "main" && payload.event() == PageLoadEvent::Finished {
                 show_main_window_initially(webview.app_handle());
@@ -1611,6 +1704,7 @@ pub fn run() {
                         .is_panel
                         .store(converted, Ordering::SeqCst);
                 }
+                quit::watch_command_q(app.handle());
             }
             // タスクトレイに常駐するアプリなので、タスクバーには出さない。タスクバーに無いウインドウは他のウインドウの
             // 後ろへ回ると戻せないので、常に手前に出す (フォーカスを失えば隠れる)
@@ -1670,7 +1764,9 @@ pub fn run() {
             set_show_window_on_launch,
             set_launch_at_login,
             set_hotkey,
-            hide_window
+            hide_window,
+            about::about_info,
+            notices::third_party_notices
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

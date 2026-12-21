@@ -1,6 +1,6 @@
 {
   "name": "development-starter",
-  "version": "0.7.5",
+  "version": "0.8.0",
   "description": "",
   "type": "module",
   "scripts": {
@@ -10,7 +10,9 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
-    "local-deploy": "./scripts/local-deploy.sh"
+    "local-deploy": "./scripts/local-deploy.sh",
+    "notices": "bash scripts/generate-third-party-notices.sh",
+    "test": "node --experimental-strip-types --test tests/*.test.mts"
   },
   "license": "MIT",
   "dependencies": {

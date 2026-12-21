@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "Capability for the Settings window",
+  "windows": [
+    "settings"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-settings",
+    "allow-set-show-window-on-launch",
+    "allow-set-launch-at-login",
+    "allow-set-hotkey"
+  ]
+}

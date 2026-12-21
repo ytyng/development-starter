@@ -23,12 +23,17 @@ development-starter/
 │   ├── routes/
 │   │   ├── +page.svelte   # メインページ
 │   │   ├── settings/+page.svelte # 設定ウインドウ
+│   │   ├── about/+page.svelte # About window (version and build time)
+│   │   ├── licenses/+page.svelte # Third-Party Licenses window
 │   │   ├── Help.svelte    # ヘルプコンポーネント
 │   │   └── TextCard.svelte # テキストカードコンポーネント
 │   └── app.html
 ├── src-tauri/              # Tauri バックエンド
 │   ├── src/
 │   │   ├── lib.rs         # メインロジック
+│   │   ├── about.rs       # About: version, build time, time zone abbreviation
+│   │   ├── notices.rs     # Third-Party Licenses (embedded LICENSE + THIRD-PARTY-NOTICES.txt)
+│   │   ├── quit.rs        # Command+Q asks before quitting (macOS)
 │   │   ├── orca_rpc.rs    # Orca のランタイムのソケットへの RPC (macOS)
 │   │   ├── panel.rs       # メインウインドウを NSPanel にする (macOS)
 │   │   ├── showing.rs     # 表示中のキー入力の見張りの判定
@@ -89,7 +94,7 @@ rsvg-convert -w 44 -h 44 src-tauri/icons/tray-template.svg -o src-tauri/icons/tr
 - **アプリケーション起動**: Orca / VSCode / Beckwell / Claude Desktop / ChatGPT (Codex) / Astragal / Dagscape を選択プロジェクトで起動
 - **GitHub 連携**: プロジェクトの GitHub ページ・PR ページを開く
 - **キーボード操作**: 全機能をキーボードショートカットで実行可能
-- **常駐**: メニューバー (トレイ) に常駐する。トレイのメニューは Show / Settings… / Quit
+- **常駐**: メニューバー (トレイ) に常駐する。トレイのメニューは About development-starter / Third-Party Licenses / Show / Settings… / Quit
 - **ホットキー**: どのアプリからでもウインドウを出し入れできる (既定は `Ctrl+Option+Space`)
 - **設定**: ホットキー / 起動時にウインドウを表示するか / ログイン時に起動するか
 
@@ -169,6 +174,8 @@ Hotkey と Show on launch は `~/Library/Application Support/<identifier>/settin
 - `get_settings`: 設定ウインドウに出す今の設定を返す。以下の設定を変えるコマンドも同じものを返す
 - `set_hotkey`: ホットキーを変える (選んだ修飾キーとキーを渡す。`null` で解除)。OS に登録できなければ保存せず、前のホットキーへ戻してエラーを返す
 - `set_show_window_on_launch` / `set_launch_at_login`: それぞれの設定を変える
+- `about_info`: the version, the build time (Unix seconds) and the OS's abbreviation of the local time zone at that time, for the About window
+- `third_party_notices`: the app's LICENSE followed by THIRD-PARTY-NOTICES.txt (both `include_str!`), for the Third-Party Licenses window
 
 ## 依存関係
 
@@ -229,6 +236,8 @@ Keychain に notarytool のプロファイル `cyberneura-notary` が必要。`S
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run check
+npm test        # node --test: tests/*.test.mts (the About build-time line, the capabilities)
+npm run notices # regenerate THIRD-PARTY-NOTICES.txt (`bash scripts/generate-third-party-notices.sh --check` only compares)
 ```
 
 Rust の単体テストは、設定ファイルの読み書き・ホットキーの文字列・表示中の見張りの判定・ウインドウを置く位置・Orca への RPC の送受信を対象にしている。
@@ -333,7 +342,7 @@ Finder / Dock から起動した bundle アプリの PATH は `/usr/bin:/bin:/us
 
 メインウインドウの `CloseRequested` を `prevent_close` して `hide_main_window` で隠し、
 ホットキー・トレイ・single-instance 起動・`RunEvent::Reopen` (起動中に `open -a` や Finder で開かれた時) で
-再表示する常駐型。終了はトレイの Quit。そのため Svelte の
+再表示する常駐型。終了はトレイの Quit (Command+Q は確認を出す。「Command+Q asks before quitting」の節)。そのため Svelte の
 `onMount` は初回しか走らない。再表示のたびに更新したい状態 (例: 起動中プロジェクトの
 ハイライト) は `getCurrentWindow().onFocusChanged` でフォーカス取得時に取り直すこと。
 
@@ -392,6 +401,76 @@ dev 実行には Info.plist が無いので、`setup` で `ActivationPolicy::Acc
   他のウインドウの後ろへ回った時は、もう一度トレイの Settings… を選べば前面に出る
 - 閉じる時は、ウインドウを隠した後にアプリごと隠して (`app.hide`)、キー入力を前のアプリへ返す
 - 開く時にメインウインドウを隠す。メインウインドウは他のウインドウより手前に出るので、出したままだと設定ウインドウに被さる
+
+### About and Third-Party Licenses
+
+The tray menu starts with **About development-starter** and **Third-Party Licenses** (on macOS and Windows).
+Both open a normal window the same way as Settings (`show_app_window` / `AppWindow` in lib.rs: created on first use,
+hidden on close and reused; labels `about` / `licenses`, routes `/about` / `/licenses`, capabilities `capabilities/about.json` / `capabilities/licenses.json`).
+Closing one of these windows hides the app only when none of the others is still open.
+
+- About shows `Version N.N.N` and, below it, `(YYYY-mm-dd HH:MM <zone>)`: the build time in the local time zone of the
+  machine that shows it (the release is built on GitHub Actions in UTC). `build.rs` embeds `DEVELOPMENT_STARTER_BUILT_AT`
+  (Unix seconds, `SOURCE_DATE_EPOCH` if set; on release builds it reruns every time). The zone abbreviation comes from
+  `localtime_r`'s `tm_zone` (`about::zone_abbreviation`); do not replace it with `Intl`, which gives `GMT+9` on an
+  English-language Mac in Tokyo. On Windows it is `None` and `src/lib/built.ts` falls back to `Intl`. The formatting
+  is tested by `npm test` (`tests/built.test.mts`)
+- macOS's standard About panel is not used (it can only show `Version X (Y)` on one line). The default app menu (not
+  visible, the app is `LSUIElement`) still has its standard About item
+
+### Third-party licenses
+
+The app is distributed as binaries, so `THIRD-PARTY-NOTICES.txt` (repository root) lists the licenses of everything
+it bundles. **When you add or upgrade a dependency (npm or Cargo), upgrade `@tauri-apps/cli`, or add a file to
+`static/`, run `npm run notices` and commit `THIRD-PARTY-NOTICES.txt`.** Dependabot PRs need the same. The PR CI
+(macOS test job) runs `scripts/generate-third-party-notices.sh --check`, and `src-tauri/src/notices.rs` has tests
+(direct Rust dependencies at their Cargo.lock versions, listed crates / npm packages exist in the lock files, the
+app itself is not listed).
+
+- Needs cargo-about at the version pinned in the script (`CARGO_ABOUT_VERSION`; `cargo install cargo-about --version <it> --locked --features cli`) and `node_modules`. The script runs `vite build` (to `build/`)
+- JavaScript: taken from the real client bundle (a plugin in `vite.config.js`, active only when
+  `DEVELOPMENT_STARTER_BUNDLED_MODULES_FILE` is set, writes the module IDs). `@tauri-apps/plugin-opener` /
+  `plugin-process` are not imported by the page, so they are not listed. The Bootstrap Icons CSS that `app.html`
+  loads from a CDN is not in the app
+- Rust: cargo-about once per distributed target (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`; `src-tauri/about.toml`), merged
+- Native libraries: every `*-sys` / `links` crate must be known to the script (`NATIVE`). `webview2-com-sys` links
+  `WebView2LoaderStatic.lib` into the Windows binary
+- Windows installer: what the NSIS installer of `@tauri-apps/cli` (the version in package-lock.json) embeds. Upgrading
+  `@tauri-apps/cli` stops the script until the texts are taken into `vendor-licenses/tauri-cli@<version>-nsis/`.
+  A `bundle.windows.webviewInstallMode` other than `downloadBootstrapper` (the default) also stops it, because the
+  installer would then embed Microsoft's WebView2 files
+- Also listed: modern-normalize (Tailwind's Preflight is based on it and the tailwindcss package does not ship its
+  license) and the vendored source code (`src-tauri/src/quit.rs`, adapted from cyberneura/stashling, MIT)
+- License texts that packages do not ship are in `vendor-licenses/` (`vendor-licenses/README.md` says where from)
+- `static/` may only contain our own files (`OWN_STATIC` in the script); anything else stops the script
+- A GPL / LGPL / AGPL license must not be added to `accepted` in `src-tauri/about.toml` without a human decision
+
+### Capabilities (the ACL of the app commands)
+
+`src-tauri/build.rs` declares every app command (`APP_COMMANDS`, the app manifest), so a window can call only the
+app commands its capability allows (`allow-<kebab-case>`). There is one capability per window (`capabilities/main.json`,
+`settings.json`, `about.json`, `licenses.json`); the About / Third-Party Licenses windows get only their one read
+command and no core permission. **When adding a command, add it to `APP_COMMANDS` and to the capability of the window
+that invokes it.** `tests/capabilities.test.mts` (`npm test`) fails when `APP_COMMANDS` differs from
+`generate_handler!` or when a capability allows more or less than its page invokes (an invoke with the command name
+in a variable must be listed in `DYNAMIC_INVOKES` there).
+
+### Command+Q asks before quitting (macOS, `src-tauri/src/quit.rs`)
+
+Ported from cyberneura/stashling (dagscape → flintkey → stashling); keep them in step. An NSEvent local key monitor
+(installed in `setup`) catches Command+Q before the menu. Sent to Settings / About / Third-Party Licenses, it shows a
+"Quit development-starter?" sheet on that window; a second Command+Q on the sheet (or Quit) quits. Sent to the main
+window (the NSPanel, which hides when it loses the focus and cannot carry a sheet), it shows a free-standing alert
+that only its buttons answer. A held-down key does not answer. The questions are numbered (`State { asking, number }`)
+so a late Cancel of an earlier question does not clear a newer one.
+
+- The app sets `Menu::default` explicitly (macOS only) and replaces its Quit with a shortcut-less item
+  (`quit::MENU_ID`), so a Command+Q the monitor misses does nothing instead of quitting without asking
+- The tray menu's Quit quits without asking (it is chosen with the mouse). The Dock / logout path (`terminate:`) is not affected
+- The dialog is `tauri-plugin-dialog` (macOS-only dependency, `=2.4.2`, the last release for tauri 2.8; Cargo.lock
+  keeps `tauri-plugin-fs` at 2.4.4 for the same reason. `cargo update` without care moves tauri to 2.10, see "依存関係").
+  JavaScript does not call it, so it has no capability
+- Linux `cargo check` does not compile this file; only the macOS CI does
 
 ### ホットキー
 

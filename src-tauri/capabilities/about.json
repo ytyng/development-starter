@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "about",
+  "description": "Capability for the About window (it only reads the version and the build time)",
+  "windows": [
+    "about"
+  ],
+  "permissions": [
+    "allow-about-info"
+  ]
+}
