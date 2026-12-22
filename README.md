@@ -14,9 +14,10 @@ On Windows it works as follows.
 - These features are missing: highlighting the projects open in VSCode, moving the chosen project to the top of Orca's Recent list and bringing Orca to the front, and showing above full-screen apps
 - The installer is not signed, so SmartScreen shows a warning when it runs
 
-## About, quitting
+## About, updates, quitting
 
 - **About development-starter** in the menu bar (tray) icon's menu shows the version and the time of the build, in the local time zone of your machine.
+- **Check for Updates…** in the same menu looks for a newer release on GitHub. When there is one, it asks first, then downloads and installs it and restarts development-starter. It never checks on its own. Versions before 0.9.0 do not have it: update those once by hand (the dmg / installer from the Releases page, or `brew upgrade --cask development-starter`).
 - On macOS, Command+Q asks before quitting (a sheet on the Settings / About / Third-Party Licenses window; a separate alert from the launcher window). Press Command+Q again on the sheet, or choose Quit, to quit. Quit development-starter in the menu bar icon's menu quits without asking.
 
 ## Install and build

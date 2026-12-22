@@ -34,6 +34,7 @@ development-starter/
 │   │   ├── about.rs       # About: version, build time, time zone abbreviation
 │   │   ├── notices.rs     # Third-Party Licenses (embedded LICENSE + THIRD-PARTY-NOTICES.txt)
 │   │   ├── quit.rs        # Command+Q asks before quitting (macOS)
+│   │   ├── update.rs      # Check for Updates… (tauri-plugin-updater, all in Rust)
 │   │   ├── orca_rpc.rs    # RPC to the socket of Orca's runtime (macOS)
 │   │   ├── panel.rs       # Makes the main window an NSPanel (macOS)
 │   │   ├── showing.rs     # Decisions of the key-input watcher while shown
@@ -42,6 +43,7 @@ development-starter/
 │   │   ├── placement.rs   # Computing where to place the window
 │   │   └── main.rs        # Entry point
 │   ├── Info.plist         # LSUIElement (not shown in the Dock)
+│   ├── tauri.release.conf.json # createUpdaterArtifacts, passed with --config by the release workflow only
 │   └── Cargo.toml         # Rust dependencies
 ├── tests/                  # Test scripts
 └── build/                  # Build output
@@ -94,7 +96,7 @@ rsvg-convert -w 44 -h 44 src-tauri/icons/tray-template.svg -o src-tauri/icons/tr
 - **Launching applications**: launch Orca / VSCode / Beckwell / Claude Desktop / ChatGPT (Codex) / Astragal / Dagscape on the selected project
 - **GitHub integration**: open the project's GitHub page and PR page
 - **Keyboard operation**: every feature can be run with a keyboard shortcut
-- **Stays resident**: stays in the menu bar (tray). The tray menu is About development-starter / Third-Party Licenses / Show / Settings… / Quit
+- **Stays resident**: stays in the menu bar (tray). The tray menu is About development-starter / Third-Party Licenses / Check for Updates… / Show / Settings… / Quit
 - **Hotkey**: show and hide the window from any app (the default is `Ctrl+Option+Space`)
 - **Settings**: the hotkey / whether to show the window on launch / whether to launch at login
 
@@ -181,20 +183,17 @@ Combinations allowed as the hotkey (combinations pressed for ordinary text input
 
 ### Rust (src-tauri/Cargo.toml)
 
-```toml
-[dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-opener = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tauri-plugin-single-instance = "2"
-tauri-plugin-global-shortcut = "=2.3.1"
-tauri-plugin-autostart = "=2.5.1"
-```
+tauri 2.13 with the plugins opener, process, single-instance, global-shortcut, autostart, dialog and updater
+(`tauri-plugin-updater` 2.14). Each plugin release requires a minimum tauri minor (for example `tauri-plugin-dialog`
+2.9 needs tauri 2.13, `tauri-plugin-updater` 2.14 needs 2.12), so raise tauri, `tauri-build`, the plugins,
+`@tauri-apps/api` and `@tauri-apps/cli` together, and keep the minimums in `Cargo.toml` at the versions in
+Cargo.lock.
 
-`tauri-plugin-global-shortcut` and `tauri-plugin-autostart` are pinned to the last versions usable with tauri 2.8.
-Newer versions require tauri 2.10 or later, and when cargo picks tauri 2.10, `tauri-runtime` and `tauri-runtime-wry`
-resolve to a combination that does not compile. When raising these versions, raise tauri itself to 2.12 or later (its dependencies are pinned with `~`) at the same time.
+- `tauri-plugin-updater` must stay at 2.13.2 or later: before that, a failed install on macOS could delete the
+  installed app (the second rename of the bundle swap had no rollback)
+- `@tauri-apps/cli` must stay at 2.11.5 or later: older versions do not write `version:` into the update signatures,
+  which `requireSignedVersion` needs
+- Upgrading `@tauri-apps/cli` stops `npm run notices` until the NSIS texts are taken again (see "Third-party licenses")
 
 ### Node.js (package.json)
 
@@ -466,10 +465,66 @@ so a late Cancel of an earlier question does not clear a newer one.
 - The app sets `Menu::default` explicitly (macOS only) and replaces its Quit with a shortcut-less item
   (`quit::MENU_ID`), so a Command+Q the monitor misses does nothing instead of quitting without asking
 - The tray menu's Quit quits without asking (it is chosen with the mouse). The Dock / logout path (`terminate:`) is not affected
-- The dialog is `tauri-plugin-dialog` (macOS-only dependency, `=2.4.2`, the last release for tauri 2.8; Cargo.lock
-  keeps `tauri-plugin-fs` at 2.4.4 for the same reason. `cargo update` without care moves tauri to 2.10, see "Dependencies").
-  JavaScript does not call it, so it has no capability
+- The dialog is `tauri-plugin-dialog`. JavaScript does not call it, so it has no capability
 - Linux `cargo check` does not compile this file; only the macOS CI does
+
+### Check for Updates… (`src-tauri/src/update.rs`)
+
+**Check for Updates…** in the tray menu (after About and Third-Party Licenses, on macOS and Windows) is the only
+check: there is no automatic one. Everything runs in Rust with `tauri-plugin-updater`, so no capability grants an
+updater or dialog permission and there is no npm package for either (`tests/capabilities.test.mts` checks both).
+
+- It reads `plugins.updater.endpoints` in `tauri.conf.json` (`releases/latest/download/latest.json`) and verifies the
+  download against `plugins.updater.pubkey`; `requireSignedVersion` refuses a signature whose trusted comment has no
+  `version:` (latest.json itself is not signed, so an older signed build could otherwise be offered as a newer version)
+- The menu item shows the progress (`Checking for Updates…`, `Downloading Update… NN%`, `Installing Update…`) and stays
+  disabled until the run and its result alert are over; an `AtomicBool` also drops clicks queued before it was
+  disabled. Its label is set through `run_on_main_thread` without waiting: a cross-thread `set_text` waits for the
+  main thread, which is inside the menu's tracking loop while the tray menu is open
+- Nothing is downloaded or installed without **Install and Restart** (the other button is **Later**). The check times
+  out after 30 s and the download after 15 min (the plugin has none of its own, and a stalled connection would leave
+  the item disabled)
+- The dialogs have no parent window: the main window is a panel that hides when it loses the focus, so they are
+  free-standing system alerts (`CFUserNotification` on macOS)
+- Restart: `AppHandle::restart()` called off the main thread exits through the event loop, which removes the
+  single-instance socket before tauri starts the new version (on macOS with `open -n -g`); a new process that still
+  found the socket would hand itself over to the exiting one and quit. The app takes no launch arguments, so reusing
+  them is fine. On Windows the plugin starts the NSIS installer and exits the process; the installer starts the app
+  again
+- On macOS a run outside `development-starter.app` (a dev build) refuses to install: the plugin would take the
+  executable's folder for the app and replace it. A build with another identifier (the side-by-side test build in
+  "Checking on a real machine") refuses too: it keeps the release endpoint, and installing would turn it into the
+  released app
+- `tauri-plugin-updater` uses the OS's TLS (`native-tls`: Security.framework / SChannel) and no `zip` feature (only for
+  the old zipped update format)
+
+Release side (`.github/workflows/release.yml`):
+
+- Only release builds make the signed update files: `src-tauri/tauri.release.conf.json` (passed with `--config`) turns
+  on `bundle.createUpdaterArtifacts`. It stays out of `tauri.conf.json` because the bundler then requires
+  `TAURI_SIGNING_PRIVATE_KEY`, and local builds would fail
+- The macOS leg builds `--bundles app,dmg` (`--bundles dmg` alone makes no `.app.tar.gz`) and uploads
+  `development-starter.app.tar.gz` as `development-starter_<version>_universal.app.tar.gz` with its `.sig`; the Windows
+  leg uploads the installer's `.sig` next to it (the updater runs the same installer)
+- `plan` stops before creating the draft when `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are
+  missing. The key is kept in 1Password: losing it means installed apps can no longer be updated, and replacing the
+  pubkey after a release locks out every installed version
+- The publish job downloads the draft's update files and `.sig`s, and `scripts/make-latest-json.sh` verifies every
+  signature against `plugins.updater.pubkey` (key id, Ed25519 over the file, trusted comment, `version:` equal to the
+  release) before writing `latest.json`; a private key that does not match the pubkey is only a warning in the build,
+  so this is what stops such a release. Then latest.json is attached and the Release published
+- Publishing marks the Release Latest only when the current Latest is not newer, since Check for Updates follows
+  `releases/latest`; when Latest cannot be read (other than 404) it stops instead of guessing
+- Users of a version without Check for Updates (0.8.x and older) have to update by hand once (dmg / installer, or
+  `brew upgrade --cask development-starter`)
+
+To try it locally (keep the release identifier, which the side-by-side test build changes, and quit the installed app
+first, or single-instance hands the test build's launch to it), generate a throwaway key (`npx tauri signer generate --ci -p <pw> -w <file>`), build the new version
+with `TAURI_SIGNING_PRIVATE_KEY=<file>` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<pw>`, `--bundles app --config
+src-tauri/tauri.release.conf.json` and a `--config` that sets that key's `pubkey`, and an old one with a lower `version`,
+an `http://127.0.0.1:<port>/latest.json` endpoint and `dangerousInsecureTransportProtocol: true`. Write `latest.json` by
+hand (`darwin-aarch64` / `darwin-x86_64` with the `.app.tar.gz` URL and the `.sig` contents) and serve it with the
+`.app.tar.gz`.
 
 ### Hotkey
 

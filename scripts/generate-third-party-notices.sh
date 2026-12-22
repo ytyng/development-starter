@@ -344,6 +344,8 @@ const NATIVE = {
   "core-foundation-sys": null, // macOS CoreFoundation
   "dirs-sys": null, // OS APIs for the user directories
   "objc2-exception-helper": null, // compiles its own src/try_catch.m (the crate's license)
+  "security-framework-sys": null, // macOS Security.framework (native TLS for the updater)
+  "system-configuration-sys": null, // macOS SystemConfiguration.framework (system proxy for the updater)
   tauri: null, // `links` only passes permission metadata between crates
   "tauri-plugin-autostart": null,
   "tauri-plugin-dialog": null,
@@ -351,11 +353,12 @@ const NATIVE = {
   "tauri-plugin-global-shortcut": null,
   "tauri-plugin-opener": null,
   "tauri-plugin-process": null,
+  "tauri-plugin-updater": null,
   "windows-sys": null, // Windows API bindings (import libraries from windows-targets)
   // Links Microsoft's WebView2LoaderStatic.lib (from the WebView2 SDK NuGet package) into the
   // Windows binary (`link(name = "WebView2LoaderStatic", kind = "static")` on msvc)
   "webview2-com-sys": {
-    library: "WebView2LoaderStatic.lib (Microsoft WebView2 SDK, NuGet Microsoft.Web.WebView2 1.0.3296.44)",
+    library: "WebView2LoaderStatic.lib (Microsoft WebView2 SDK, NuGet Microsoft.Web.WebView2 1.0.3800.47)",
     license: "BSD-3-Clause",
   },
 };
@@ -400,7 +403,7 @@ if (nativeEntries.length > 0) {
 // ---------------------------------------------------------------------------------------------
 // tauri-bundler (inside @tauri-apps/cli) builds the setup.exe with a pinned NSIS and its own plug-in
 // DLL; both end up in the installer, not in the app. What a tauri-cli version embeds is read from
-// crates/tauri-bundler/src/bundle/windows/nsis/mod.rs and installer.nsi at its tag (see
+// crates/tauri-bundler/src/bundle/windows/nsis/ (mod.rs, installer.nsi, includes/) at its tag (see
 // vendor-licenses/README.md). The WebView2 bootstrapper is downloaded at install time
 // (webviewInstallMode defaults to downloadBootstrapper), so it is not embedded
 print(heading("Windows installer (NSIS, built by @tauri-apps/cli)"));
@@ -427,7 +430,7 @@ print(heading("Windows installer (NSIS, built by @tauri-apps/cli)"));
   const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
   const cli = lock.packages?.["node_modules/@tauri-apps/cli"]?.version;
   if (!cli) fail("package-lock.json has no node_modules/@tauri-apps/cli");
-  const TAURI_CLI = "2.6.2";
+  const TAURI_CLI = "2.13.1";
   if (cli !== TAURI_CLI) {
     fail(`@tauri-apps/cli is ${cli}; check what its NSIS installer embeds, take the texts into vendor-licenses/tauri-cli@${cli}-nsis/ and update this section`);
   }
@@ -436,28 +439,33 @@ print(heading("Windows installer (NSIS, built by @tauri-apps/cli)"));
   const INSTALLER = [
     [
       "Zlib AND bzip2-1.0.6 AND CPL-1.0 (NSIS; the LZMA module is CPL-1.0 with an exception for the installers it builds)",
-      `NSIS 3.08: the installer stub, the LZMA decompressor, Modern UI 2 and the System / nsDialogs / NSISdl plug-ins, ${via} (https://nsis.sourceforge.io/)`,
-      "nsis-3.08",
+      `NSIS 3.13: the installer stub, the LZMA decompressor, Modern UI 2 and the System / nsDialogs / NSISdl plug-ins, ${via} (https://nsis.sourceforge.io/)`,
+      "nsis-3.13",
     ],
     [
       "MIT OR Apache-2.0",
-      `tauri-bundler 2.5.0: the installer script (installer.nsi, utils.nsh), ${via} (https://github.com/tauri-apps/tauri)`,
-      "tauri-bundler-2.5.0",
+      `tauri-bundler 2.11.1: the installer script (installer.nsi and the .nsh files it includes), ${via} (https://github.com/tauri-apps/tauri)`,
+      "tauri-bundler-2.11.1",
     ],
     [
       "MIT OR Apache-2.0",
-      `nsis_tauri_utils 0.5.1: the nsis_tauri_utils.dll plug-in, ${via} (https://github.com/tauri-apps/nsis-tauri-utils)`,
-      "nsis_tauri_utils-0.5.1",
+      `nsis_tauri_utils 0.6.1: the nsis_tauri_utils.dll plug-in, ${via} (https://github.com/tauri-apps/nsis-tauri-utils)`,
+      "nsis_tauri_utils-0.6.1",
     ],
     [
       "MIT OR Apache-2.0",
-      "semver 1.x, compiled into nsis_tauri_utils.dll (https://github.com/dtolnay/semver; text of 1.0.27)",
-      "semver-1.0.27",
+      "nsis-plugin 0.1.2, compiled into nsis_tauri_utils.dll (https://github.com/idleberg/nsis-plugin)",
+      "nsis-plugin-0.1.2",
     ],
     [
       "MIT OR Apache-2.0",
-      "windows-sys 0.59.0, compiled into nsis_tauri_utils.dll (https://github.com/microsoft/windows-rs)",
-      "windows-sys-0.59.0",
+      "semver 1.0.28, compiled into nsis_tauri_utils.dll (https://github.com/dtolnay/semver)",
+      "semver-1.0.28",
+    ],
+    [
+      "MIT OR Apache-2.0",
+      "windows-sys 0.61.2 and windows-link 0.2.1, compiled into nsis_tauri_utils.dll (https://github.com/microsoft/windows-rs; text of windows-sys 0.61.2, the same as windows-link's)",
+      "windows-sys-0.61.2",
     ],
   ];
   for (const [license, usedBy, sub] of INSTALLER) entry(license, [usedBy], licenseTexts(path.join(dir, sub), sub));
