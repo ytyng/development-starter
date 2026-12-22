@@ -94,9 +94,7 @@ pub fn watch_command_q(app: &AppHandle) {
             return event.as_ptr();
         }
         // Holding ⌘Q must not answer the question it has just asked
-        // SAFETY: a key-down event (the monitor's mask), on the main thread. (objc2-app-kit 0.3.1 marks
-        // these NSEvent / NSWindow getters unsafe; the calls below are the same kind)
-        if unsafe { key.isARepeat() } {
+        if key.isARepeat() {
             return null_mut();
         }
         // The monitor runs on the main thread
@@ -170,8 +168,7 @@ pub fn watch_command_q(app: &AppHandle) {
 /// Reads the character ⌘ produces, as the menu does: without modifiers, "Dvorak - QWERTY ⌘" gives
 /// `'` on the Q key and `q` on the X key. Layouts whose ⌘ layer is not ASCII are matched by position.
 fn is_command_q(event: &NSEvent) -> bool {
-    // SAFETY: plain getters of a live key event, on the main thread
-    let held = unsafe { event.modifierFlags() }
+    let held = event.modifierFlags()
         & (NSEventModifierFlags::Command
             | NSEventModifierFlags::Shift
             | NSEventModifierFlags::Option
@@ -180,10 +177,9 @@ fn is_command_q(event: &NSEvent) -> bool {
     if held != NSEventModifierFlags::Command {
         return false;
     }
-    // SAFETY: as above
-    match unsafe { event.characters() }.map(|chars| chars.to_string()) {
+    match event.characters().map(|chars| chars.to_string()) {
         Some(chars) if chars.is_ascii() => chars.eq_ignore_ascii_case("q"),
-        _ => (unsafe { event.keyCode() }) == KEY_CODE_Q,
+        _ => event.keyCode() == KEY_CODE_Q,
     }
 }
 
@@ -205,20 +201,18 @@ fn sheet_window(app: &AppHandle, event: &NSEvent, mtm: MainThreadMarker) -> Opti
 }
 
 fn sent_to_window_or_sheet(event: &NSEvent, window: &WebviewWindow, mtm: MainThreadMarker) -> bool {
-    // SAFETY: getters of a live event and window, on the main thread (`mtm`)
-    let Some(target) = (unsafe { event.window(mtm) }) else {
+    let Some(target) = event.window(mtm) else {
         return false;
     };
     is_window(&target, window)
-        || unsafe { target.sheetParent() }.is_some_and(|parent| is_window(&parent, window))
+        || target.sheetParent().is_some_and(|parent| is_window(&parent, window))
 }
 
 fn attached_sheet(window: &WebviewWindow) -> Option<usize> {
     let pointer = window.ns_window().ok()?;
     // SAFETY: ns_window() returns the window's live NSWindow, and this runs on the main thread
     let window = unsafe { &*(pointer as *const NSWindow) };
-    // SAFETY: as above
-    let sheet = unsafe { window.attachedSheet() };
+    let sheet = window.attachedSheet();
     sheet.map(|sheet| &*sheet as *const NSWindow as usize)
 }
 

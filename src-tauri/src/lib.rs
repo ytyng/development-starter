@@ -26,6 +26,7 @@ mod placement;
 mod quit;
 mod settings;
 mod showing;
+mod update;
 use config::DirectoryConfig;
 use settings::Settings;
 use showing::Showing;
@@ -130,8 +131,7 @@ fn move_to_cursor_monitor<R: Runtime>(window: &tauri::WebviewWindow<R>) {
             work_area: flip(screen.visibleFrame()),
         })
         .collect();
-    // SAFETY: a class method that takes no arguments and only returns an NSPoint
-    let mouse = unsafe { NSEvent::mouseLocation() };
+    let mouse = NSEvent::mouseLocation();
     let cursor = (mouse.x, primary_height - mouse.y);
     let Ok(ns_window) = window.ns_window() else {
         return;
@@ -443,6 +443,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let licenses = MenuItem::with_id(app, "licenses", "Third-Party Licenses", true, None::<&str>)?;
+    let check_updates = update::menu_item(app)?;
     let show = MenuItem::with_id(app, "show", "Show development-starter", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings\u{2026}", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit development-starter", true, None::<&str>)?;
@@ -451,6 +452,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         &[
             &about,
             &licenses,
+            &check_updates,
             &PredefinedMenuItem::separator(app)?,
             &show,
             &settings,
@@ -466,14 +468,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "settings" => on_main_thread(app, |app| show_app_window(app, &SETTINGS_WINDOW)),
             "about" => on_main_thread(app, |app| show_app_window(app, &ABOUT_WINDOW)),
             "licenses" => on_main_thread(app, |app| show_app_window(app, &LICENSES_WINDOW)),
+            update::MENU_ID => update::check(app),
             "quit" => app.exit(0),
             _ => {}
         });
     // Make it a template image so its color follows the light or dark menu bar
     #[cfg(target_os = "macos")]
-    let tray = tray
-        .icon(tauri::include_image!("icons/tray-template.png"))
-        .icon_as_template(true);
+    let tray = tray.icon_templated(tauri::include_image!("icons/tray-template.png"));
     // Windows has no template images, and a black-only image cannot be seen on a dark taskbar, so
     // show the app's icon.
     // Left click shows the window, and the menu comes up on right click (the convention of the
@@ -1688,7 +1689,6 @@ pub fn run() {
     // The default menu stays otherwise (its Edit items give the web views Cmd+C / Cmd+V and the like)
     #[cfg(target_os = "macos")]
     let builder = builder
-        .plugin(tauri_plugin_dialog::init())
         .menu(|app| {
             let menu = tauri::menu::Menu::default(app)?;
             match menu
@@ -1730,6 +1730,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {

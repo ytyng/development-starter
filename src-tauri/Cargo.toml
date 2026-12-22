@@ -1,6 +1,6 @@
 [package]
 name = "development-starter"
-version = "0.8.1"
+version = "0.9.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -16,21 +16,24 @@ name = "development_starter_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-opener = "2"
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2.7.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-plugin-process = "2"
+tauri-plugin-process = "2.4.0"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-single-instance = "2"
-# Pinned to the last versions usable with tauri 2.8. Newer versions require tauri 2.10 or later, and with
-# tauri 2.10, tauri-runtime and tauri-runtime-wry resolve to a combination that does not compile
-tauri-plugin-global-shortcut = "=2.3.1"
-tauri-plugin-autostart = "=2.5.1"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-autostart = "2.7.0"
+# Native dialogs: the Command+Q question (quit.rs, macOS) and Check for Updates… (update.rs)
+tauri-plugin-dialog = "2.9.0"
+# Check for Updates… (update.rs). The OS's TLS (Security.framework / SChannel) instead of the default
+# rustls + ring; no `zip`, which only reads the old zipped update format
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy"] }
 
 
 [target.'cfg(unix)'.dependencies]
@@ -41,8 +44,5 @@ libc = "0.2"
 # block2 and the "block2" feature of objc2-app-kit: the Command+Q key monitor (quit.rs), at the versions tao already uses
 block2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSEvent", "NSResponder", "NSScreen", "NSWindow"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSEvent", "NSResponder", "NSScreen", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry"] }
-# The Command+Q question (quit.rs) is a native sheet / alert. 2.4.2 is the last release that works with
-# tauri 2.8 (2.5 needs tauri 2.9.3); Cargo.lock also keeps tauri-plugin-fs at 2.4.4 for the same reason
-tauri-plugin-dialog = "=2.4.2"

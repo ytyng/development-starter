@@ -170,3 +170,24 @@ test("each window's capability allows exactly the app commands its page invokes"
   }
   assert.deepEqual([...covered].sort(), Object.keys(WINDOW_PAGES).sort(), "a window has no capability");
 });
+
+test("no window may use the updater or the dialog plugin (both are driven from Rust only)", () => {
+  // Check for Updates… (update.rs) and the Command+Q question (quit.rs) run in Rust. A webview that
+  // could call the updater could install an update without the question in the menu flow
+  const dir = "src-tauri/capabilities";
+  for (const name of readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".json")).sort()) {
+    const capability = JSON.parse(read(posix.join(dir, name))) as {
+      permissions: (string | { identifier: string })[];
+    };
+    for (const permission of capability.permissions) {
+      const id = typeof permission === "string" ? permission : permission.identifier;
+      assert.ok(!/^(updater|dialog):/.test(id), `${name}: grants ${id}`);
+    }
+  }
+  const manifest = JSON.parse(read("package.json")) as Record<string, Record<string, string> | undefined>;
+  for (const field of ["dependencies", "devDependencies"]) {
+    for (const pkg of ["@tauri-apps/plugin-updater", "@tauri-apps/plugin-dialog"]) {
+      assert.ok(!manifest[field]?.[pkg], `package.json ${field} has ${pkg}`);
+    }
+  }
+});
