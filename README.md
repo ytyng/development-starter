@@ -46,64 +46,45 @@ The Windows installer is created in `src-tauri/target/release/bundle/nsis/` with
 
 ## Usage
 
-### Text only
+development-starter lists the folders directly under `~/workspace` and `~/home-files` (names starting with `.` left out), most recently modified first, and opens the one you choose in another tool. It lives in the menu bar (the notification area on Windows) and is not in the Dock.
 
-```shell
-development-starter
-```
+1. Show the window with the hotkey (`Ctrl+Option+Space` by default), with **Show development-starter** in the menu bar icon's menu, or by opening the app again. The hotkey hides it again (when the window has lost the keyboard to another app, it takes it back instead).
+2. Type to narrow the list. The search looks at folder names, ignores case, spaces and `-` `_` `.`, and lists names that start with the text before names that only contain it.
+3. Move with `↑` `↓` (or `Ctrl+N` / `Ctrl+P`) and press a key:
 
-A single button that copies `Hello, World!` is shown.
+| Key | What it does with the selected project |
+| --- | --- |
+| `Enter` | opens it in Orca (in VSCode when the folder is not a git repository) |
+| `Shift+Enter` / `Ctrl+V` | opens it in VSCode (its `.code-workspace` file, when the folder has one) |
+| `Option+Enter` / `Ctrl+B` | opens a chat tab for it in Beckwell |
+| `Ctrl+O` | opens it in Orca (git repositories only) |
+| `Ctrl+A` | opens a tab for it in Astragal |
+| `Ctrl+D` | opens it in a new Dagscape window (git repositories only) |
+| `Ctrl+C` | starts a Claude Code session for it in Claude Desktop |
+| `Ctrl+G` | starts a Codex thread for it in ChatGPT |
+| `Ctrl+H` | opens the GitHub page of its `origin` remote (`github.com/ytyng/<folder name>` when it has none) |
+| `Ctrl+R` | opens the GitHub pull requests page of the same repository |
 
-### Multi-line text (--multiline, -m)
+`Esc` hides the window. Clicking a row does the same as `Enter`. Pointing at a row shows a button for each of these and one that copies the folder's path.
 
-```shell
-development-starter
-```
+- A project that is open in VSCode has its name in yellow with an **Editing** label (macOS only). **.code-workspace** marks a folder with a VSCode workspace file.
+- When the action works, the window hides and the search is cleared. When it fails, the window stays and the reason is shown at the bottom for 8 seconds. The window also hides when it loses the focus, except while an action runs or a failure is shown.
+- The list is read when the app starts. `Backspace` in the empty search field reloads it; a scan of the folders starts in the background when the last one is more than 30 seconds old, so press it again a moment later to see folders added since then.
+- Orca, Beckwell and Astragal are reached through their command line tools (`orca`, `beckwell`, `astragal`); Dagscape through `dagscape`, or on macOS the app when the command is not installed. Claude Desktop and ChatGPT are opened through their `claude://` / `codex://` links.
 
-The text is split on newlines, and a copy button is shown for each line.
-
-### Split on empty lines (--split-empty-line, -s)
-
-```shell
-development-starter
-```
-
-The text is split on single empty lines, and a copy button is shown for each section.
-
-#### Split on a given number of empty lines
-
-```shell
-# Split on 2 or more empty lines
-development-starter
-
-# This form also works
-development-starter
-```
-
-Giving a number splits the text on that many or more consecutive empty lines.
-
-### JSON format (--json, -j)
-
-```shell
-development-starter
-```
-
-Takes input in JSON format and shows buttons based on each object's `label` and `text` fields.
+**Settings…** in the menu bar icon's menu sets the hotkey, whether the window shows when the app starts, and whether the app starts at login.
 
 ## Tests
 
-The project includes test scripts for checking the behavior:
-
 ```shell
-# Simple text
-./tests/simple-text.sh
-
-# Multi-line text (split on empty lines)
-./tests/multi-line-text.sh
-
-# JSON format
-./tests/json.sh
+npm test                                     # tests/*.test.mts: the About build time, the window capabilities
+npm run check                                # svelte-check
+npm run build                                # cargo test needs the built frontend
+cargo test --manifest-path src-tauri/Cargo.toml
+bash scripts/generate-third-party-notices.sh --check   # needs cargo-about 0.9.2 (see Third-party licenses)
 ```
+
+The behaviour on screen is checked by hand on a real machine.
 
 ## License
 
