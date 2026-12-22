@@ -13,7 +13,6 @@ It runs on macOS and Windows (what differs on Windows is in the "Windows" sectio
 - **Svelte5**: frontend framework
 - **Tailwind4**: CSS framework
 - **Rust**: backend language
-- **clap**: Rust command-line argument parser
 
 ## Project structure
 
@@ -24,9 +23,7 @@ development-starter/
 │   │   ├── +page.svelte   # Main page
 │   │   ├── settings/+page.svelte # Settings window
 │   │   ├── about/+page.svelte # About window (version and build time)
-│   │   ├── licenses/+page.svelte # Third-Party Licenses window
-│   │   ├── Help.svelte    # Help component
-│   │   └── TextCard.svelte # Text card component
+│   │   └── licenses/+page.svelte # Third-Party Licenses window
 │   └── app.html
 ├── src-tauri/              # Tauri backend
 │   ├── src/
