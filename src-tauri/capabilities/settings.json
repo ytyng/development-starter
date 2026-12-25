@@ -10,6 +10,8 @@
     "allow-get-settings",
     "allow-set-show-window-on-launch",
     "allow-set-launch-at-login",
-    "allow-set-hotkey"
+    "allow-set-hotkey",
+    "allow-get-user-config",
+    "allow-set-action-in-menu"
   ]
 }

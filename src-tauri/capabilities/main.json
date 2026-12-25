@@ -21,6 +21,8 @@
     "allow-open-github",
     "allow-open-github-prs",
     "allow-get-open-vscode-project-paths",
+    "allow-get-user-config",
+    "allow-set-default-action",
     "allow-hide-window"
   ]
 }

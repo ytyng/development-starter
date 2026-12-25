@@ -29,11 +29,12 @@ const LAYOUT = "src/routes/+layout.svelte";
 // invokes that pass the command name in a variable. The name cannot be read from the source, so the
 // possible values are listed here (with the number of such call sites, so that a new one fails).
 const DYNAMIC_INVOKES: Record<string, { sites: number; commands: string[] }> = {
-  // invokeAction(command)
+  // COMMANDS in perform(name, project)
   "src/routes/+page.svelte": {
     sites: 1,
     commands: [
       "open_orca",
+      "open_vscode",
       "open_astragal",
       "open_dagscape",
       "open_beckwell",
@@ -43,10 +44,17 @@ const DYNAMIC_INVOKES: Record<string, { sites: number; commands: string[] }> = {
       "open_github_prs",
     ],
   },
-  // apply(command, args) and toggle(input, command, key)
+  // apply(command, args), toggle(input, command, key) and applyUserConfig(command, args)
   "src/routes/settings/+page.svelte": {
-    sites: 1,
-    commands: ["get_settings", "set_hotkey", "set_show_window_on_launch", "set_launch_at_login"],
+    sites: 2,
+    commands: [
+      "get_settings",
+      "set_hotkey",
+      "set_show_window_on_launch",
+      "set_launch_at_login",
+      "get_user_config",
+      "set_action_in_menu",
+    ],
   },
 };
 

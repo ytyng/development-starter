@@ -15,6 +15,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 mod about;
 mod config;
+mod files;
 mod hotkey;
 mod notices;
 #[cfg(target_os = "macos")]
@@ -27,9 +28,11 @@ mod quit;
 mod settings;
 mod showing;
 mod update;
+mod user_config;
 use config::DirectoryConfig;
 use settings::Settings;
 use showing::Showing;
+use user_config::{UserConfig, UserConfigFile};
 
 /// The label of the main window (the launcher; a panel on macOS)
 #[cfg(target_os = "macos")]
@@ -519,7 +522,7 @@ const SETTINGS_WINDOW: AppWindow = AppWindow {
     route: "settings",
     title: "development-starter Settings",
     width: 620.0,
-    height: 400.0,
+    height: 560.0,
     resizable: false,
 };
 
@@ -727,6 +730,32 @@ fn set_hotkey(
     }
     app.state::<AppState>().hotkey.lock().unwrap().problem = None;
     Ok(settings_view(&app))
+}
+
+// The file changes by syncing with other machines or editing by hand, so it is not held in the state but
+// read on every call. Like the settings commands these are synchronous (main thread), so that two
+// rewrites do not overlap
+fn user_config_file() -> UserConfigFile {
+    UserConfigFile::new(config::home_dir())
+}
+
+#[tauri::command]
+fn get_user_config() -> Result<UserConfig, String> {
+    user_config_file().load()
+}
+
+#[tauri::command]
+fn set_default_action(project_path: String, action: Option<String>) -> Result<UserConfig, String> {
+    let file = user_config_file();
+    file.set_default_action(&project_path, action.as_deref())?;
+    file.load()
+}
+
+#[tauri::command]
+fn set_action_in_menu(action: String, in_menu: bool) -> Result<UserConfig, String> {
+    let file = user_config_file();
+    file.set_action_in_menu(&action, in_menu)?;
+    file.load()
 }
 
 // Hides the window from the frontend.
@@ -1826,6 +1855,9 @@ pub fn run() {
             set_show_window_on_launch,
             set_launch_at_login,
             set_hotkey,
+            get_user_config,
+            set_default_action,
+            set_action_in_menu,
             hide_window,
             about::about_info,
             notices::third_party_notices

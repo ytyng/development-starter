@@ -19,6 +19,9 @@ It runs on macOS and Windows (what differs on Windows is in the "Windows" sectio
 ```
 development-starter/
 ├── src/                    # Svelte frontend
+│   ├── lib/
+│   │   ├── actions.ts     # The list of actions and which one is the default action
+│   │   └── ActionIcon.svelte # Icons of the actions
 │   ├── routes/
 │   │   ├── +page.svelte   # Main page
 │   │   ├── settings/+page.svelte # Settings window
@@ -35,7 +38,9 @@ development-starter/
 │   │   ├── orca_rpc.rs    # RPC to the socket of Orca's runtime (macOS)
 │   │   ├── panel.rs       # Makes the main window an NSPanel (macOS)
 │   │   ├── showing.rs     # Decisions of the key-input watcher while shown
-│   │   ├── settings.rs    # Reading and writing the settings file
+│   │   ├── settings.rs    # Reading and writing the settings file (settings.json)
+│   │   ├── user_config.rs # Reading and writing the config shared between machines (config.toml)
+│   │   ├── files.rs       # Replacing a file safely
 │   │   ├── hotkey.rs      # Reading and writing hotkey strings
 │   │   ├── placement.rs   # Computing where to place the window
 │   │   └── main.rs        # Entry point
@@ -95,18 +100,19 @@ rsvg-convert -w 44 -h 44 src-tauri/icons/tray-template.svg -o src-tauri/icons/tr
 - **Keyboard operation**: every feature can be run with a keyboard shortcut
 - **Stays resident**: stays in the menu bar (tray). The tray menu is About development-starter / Third-Party Licenses / Check for Updates… / Show / Settings… / Quit
 - **Hotkey**: show and hide the window from any app (the default is `Ctrl+Option+Space`)
-- **Settings**: the hotkey / whether to show the window on launch / whether to launch at login
+- **Settings**: the hotkey / whether to show the window on launch / whether to launch at login / which actions are in the ⋯ menu
+- **Default action**: the action that Enter and a row click run can be changed for each project
 
 #### Keyboard shortcuts
 
 - `↑↓` / `Ctrl+N` `Ctrl+P`: move the project selection
-- `Enter`: open in Orca (VSCode if it is not a git repository)
+- `Enter`: the default action (without a setting, Orca, or VSCode if it is not a git repository). The bottom of the screen shows what it runs for the selected project
 - `Shift+Enter`: open in VSCode
 - `Option+Enter`: open in Beckwell
 - `Ctrl+O`: Orca / `Ctrl+V`: VSCode / `Ctrl+B`: Beckwell / `Ctrl+A`: Astragal / `Ctrl+D`: Dagscape
 - `Ctrl+C`: Claude Desktop / `Ctrl+G`: ChatGPT (Codex)
 - `Ctrl+H`: GitHub page / `Ctrl+R`: GitHub Pull Requests page
-- `Esc`: hide the window
+- `Esc`: hide the window (if the ⋯ menu is open, only close the menu)
 
 #### Behavior when an action runs
 
@@ -119,6 +125,14 @@ An action on a project (launching an app, a GitHub page, copying the path) goes 
 - An action that took more than 10 seconds does nothing on screen when it completes if another action has started since
 - If the window is hidden while it runs (Esc / hotkey), that action also does nothing on screen when it completes (so as not to hide a window shown again, or show a failure from the previous showing)
 
+#### The ⋯ menu and the default action
+
+The ⋯ button at the right end of a row's buttons opens a menu with the actions that the settings put into it, and `Default action...`.
+
+- `Default action...` switches to the list of default actions for that project. `Reset to default` removes the setting. Copying the path cannot be chosen
+- While the menu is open, the list and the shortcuts do not react. `↑↓` / `Tab` move between the items and Enter chooses. A click outside the menu only closes it
+- The Ctrl shortcuts of the actions in the ⋯ menu keep working
+
 #### Showing and hiding the window
 
 - Ways to show it: the hotkey / Show in the tray / launching the app again (whether by running the binary directly or by `open -a`)
@@ -128,13 +142,14 @@ An action on a project (launching an app, a GitHub page, copying the path) goes 
 
 #### Settings
 
-Settings is a separate normal window, opened from Settings… in the tray menu. The two checkbox items are applied and saved immediately, and the hotkey when Apply is pressed.
+Settings is a separate normal window, opened from Settings… in the tray menu. The checkbox items are applied and saved immediately, and the hotkey when Apply is pressed.
 
 | Item | Default | Description |
 |---|---|---|
 | Hotkey | `Ctrl+Option+Space` | The hotkey that shows and hides the window. Choose the modifier keys with checkboxes and the key from a list, and apply with Apply. Choosing No hotkey for the key removes it |
 | Show the main window on launch | ON | If OFF, launching does not show the window and the app appears only in the tray |
 | Launch at login | OFF | Launch at login (LaunchAgent) |
+| Actions in the ⋯ menu | Claude Desktop / ChatGPT (Codex) / GitHub / Pull Requests | Moves the chosen actions from the row buttons into the ⋯ menu |
 
 - To call it from another launcher or a CLI: Show on launch = ON / Launch at login = OFF / Hotkey = removed
 - To call it with the hotkey: Show on launch = OFF / Launch at login = ON / Hotkey = set
@@ -150,6 +165,27 @@ Hotkey and Show on launch are saved in `~/Library/Application Support/<identifie
 
 If the `hotkey` key is missing, the default hotkey is used; if it is `null`, nothing is registered.
 Saving writes to a temporary file (`settings.json.tmp`) and then replaces the file.
+
+##### Config shared between machines (config.toml)
+
+The default actions and the contents of the ⋯ menu are saved in `~/.config/development-starter/config.toml` (on Windows too: `%USERPROFILE%\.config\...`).
+It may be edited by hand.
+
+```toml
+menu-actions = ["claude-desktop", "codex", "github", "github-prs"]
+
+[projects."~/workspace/my-project"]
+default-action = "vscode"
+```
+
+- Action names: `orca` / `vscode` / `beckwell` / `claude-desktop` / `codex` / `astragal` / `dagscape` / `github` / `github-prs` / `copy-path` (`copy-path` only in `menu-actions`)
+- Without `menu-actions`, the four above are used. With an empty list, every action is a row button
+- The key of a project is written with `~` for the home directory and `/` as the separator, so that the same file works on other machines
+- An unknown action name, and `orca` / `dagscape` for a project that is not a git repository, are treated as no setting
+- It is read again every time the window gains the focus
+- Rewriting it keeps comments and unknown keys. If the file is a symlink, the file it points to is rewritten
+- A change that cannot be made without touching other keys (for example dotted keys inside an inline table) is an error that asks to edit the file by hand
+- If it is not written as expected, the error is shown in the snackbar (under the item in the settings window) and the file is not rewritten
 
 Combinations allowed as the hotkey (combinations pressed for ordinary text input are refused):
 
@@ -173,6 +209,9 @@ Combinations allowed as the hotkey (combinations pressed for ordinary text input
 - `get_settings`: returns the current settings shown in the settings window. The commands below that change a setting return the same thing
 - `set_hotkey`: changes the hotkey (pass the chosen modifier keys and key; `null` removes it). If it cannot be registered with the OS, it is not saved, the previous hotkey is restored and an error is returned
 - `set_show_window_on_launch` / `set_launch_at_login`: change the respective setting
+- `get_user_config`: returns the contents of `config.toml`. The two commands below return the same thing
+- `set_default_action`: changes the default action of a project (`null` removes the setting)
+- `set_action_in_menu`: puts an action into the ⋯ menu, or takes it out
 - `about_info`: the version, the build time (Unix seconds) and the OS's abbreviation of the local time zone at that time, for the About window
 - `third_party_notices`: the app's LICENSE followed by THIRD-PARTY-NOTICES.txt (both `include_str!`), for the Third-Party Licenses window
 
@@ -236,7 +275,7 @@ npm test        # node --test: tests/*.test.mts (the About build-time line, the 
 npm run notices # regenerate THIRD-PARTY-NOTICES.txt (`bash scripts/generate-third-party-notices.sh --check` only compares)
 ```
 
-The Rust unit tests cover reading and writing the settings file, the hotkey strings, the decisions of the watcher while shown, where to place the window, and sending and receiving the RPC to Orca.
+The Rust unit tests cover reading and writing the settings files (`settings.json` and `config.toml`), the hotkey strings, the decisions of the watcher while shown, where to place the window, and sending and receiving the RPC to Orca.
 The behavior on screen is checked on a real machine.
 
 ### Checking on a real machine
@@ -252,6 +291,10 @@ npx tauri build --debug --bundles app --config '{"identifier":"com.ytyng.develop
 
 - Before launching, create `settings.json`, set `hotkey` to a combination that does not clash with others (for example `ctrl+alt+shift+f11`) and `show_window_on_launch` to `false`.
   The default `Ctrl+Option+Space` can clash with a hotkey registered in another launcher
+- `config.toml` is in the same place whatever the identifier, so a test build also changes the everyday config. Launching the binary inside
+  the .app directly with `HOME` set to a temporary folder keeps it apart (`settings.json` and the scanned folders move under it too)
+- Even when a process is chosen by pid, System Events looks it up again by name. If the executable has the same name as the installed app,
+  the installed app is operated instead. Copy the test .app, rename the executable and `CFBundleExecutable`, and sign it again (`codesign --force -s -`)
 - The window state can be read with `CGWindowListCopyWindowInfo`. The main window is on layer 25 and the settings window on layer 0
 - On a screen where a person is working, do not send synthesized key input. `osascript`'s `keystroke` / `key code` reach the frontmost app,
   so after the window under test is hidden, the input goes to the app being worked in. Operate through accessibility (clicking buttons and menus), and
