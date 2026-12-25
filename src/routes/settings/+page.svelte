@@ -2,6 +2,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import ActionIcon from "$lib/ActionIcon.svelte";
+  import { ACTIONS, type ActionName, type UserConfig } from "$lib/actions";
 
   interface Combination {
     key: string;
@@ -142,9 +144,35 @@
     }
   }
 
+  // The settings in config.toml. A hand-written mistake makes it unreadable, so its error is shown apart
+  // from the other settings
+  let userConfig = $state<UserConfig | null>(null);
+  let userConfigError = $state<string | null>(null);
+
+  async function applyUserConfig(
+    command: string,
+    args: Record<string, unknown> = {},
+  ) {
+    try {
+      userConfig = await invoke<UserConfig>(command, args);
+      userConfigError = null;
+    } catch (e) {
+      userConfigError = String(e);
+    }
+  }
+
+  async function toggleInMenu(input: HTMLInputElement, action: ActionName) {
+    await applyUserConfig("set_action_in_menu", {
+      action,
+      inMenu: input.checked,
+    });
+    input.checked = userConfig?.menu_actions.includes(action) ?? false;
+  }
+
   // Reads the current settings, throws away a half-chosen combination and matches the current
   // hotkey
   async function load() {
+    applyUserConfig("get_user_config");
     if ((await apply("get_settings")) && settings) {
       chosen = combinationOf(settings);
     }
@@ -154,6 +182,8 @@
     load();
     // Closing this window only hides it and the page remains, so reload when it is opened again
     listen("settings-shown", load);
+    // config.toml can be edited while this window stays open
+    window.addEventListener("focus", () => applyUserConfig("get_user_config"));
   });
 </script>
 
@@ -254,6 +284,39 @@
           </div>
         </div>
       </label>
+
+      <div class="flex flex-col gap-2">
+        <div class="font-medium">Actions in the ⋯ menu</div>
+        <div class="text-xs text-gray-400">
+          Checked actions move from the row buttons into the ⋯ menu. Saved in
+          ~/.config/development-starter/config.toml.
+        </div>
+        {#if userConfig}
+          <div class="flex flex-wrap gap-x-5 gap-y-2">
+            {#each ACTIONS as action (action.name)}
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-annotate="checkbox-in-menu-{action.name}"
+                  checked={userConfig.menu_actions.includes(action.name)}
+                  onchange={(e) => toggleInMenu(e.currentTarget, action.name)}
+                />
+                <ActionIcon name={action.name} />
+                {action.label}
+              </label>
+            {/each}
+          </div>
+        {/if}
+        {#if userConfigError}
+          <div
+            data-annotate="user-config-error"
+            role="alert"
+            class="text-sm text-red-400 break-words whitespace-pre-wrap"
+          >
+            {userConfigError}
+          </div>
+        {/if}
+      </div>
     {/if}
 
     {#if error}

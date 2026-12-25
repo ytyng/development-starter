@@ -1,6 +1,7 @@
 //! The app's settings, saved in a JSON file.
 //! For launching at login the OS side (LaunchAgent) is the source of truth, so it is not held here.
 
+use crate::files;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -46,19 +47,11 @@ impl Settings {
         })
     }
 
-    /// Writes to a temporary file and then replaces the file. Writing directly would also break the
-    /// previous settings if it fails partway (a full disk and so on)
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let failed =
-            |error: std::io::Error| format!("Failed to save {}: {}", path.display(), error);
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(failed)?;
-        }
         let text = serde_json::to_string_pretty(self)
             .map_err(|error| format!("Failed to serialize settings: {}", error))?;
-        let temporary = path.with_extension("json.tmp");
-        fs::write(&temporary, text + "\n").map_err(failed)?;
-        fs::rename(&temporary, path).map_err(failed)
+        files::replace(path, &(text + "\n"))
+            .map_err(|error| format!("Failed to save {}: {}", path.display(), error))
     }
 }
 

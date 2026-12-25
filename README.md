@@ -54,7 +54,7 @@ development-starter lists the folders directly under `~/workspace` and `~/home-f
 
 | Key | What it does with the selected project |
 | --- | --- |
-| `Enter` | opens it in Orca (in VSCode when the folder is not a git repository) |
+| `Enter` | runs its default action: Orca (VSCode when the folder is not a git repository), unless you chose another one |
 | `Shift+Enter` / `Ctrl+V` | opens it in VSCode (its `.code-workspace` file, when the folder has one) |
 | `Option+Enter` / `Ctrl+B` | opens a chat tab for it in Beckwell |
 | `Ctrl+O` | opens it in Orca (git repositories only) |
@@ -65,14 +65,24 @@ development-starter lists the folders directly under `~/workspace` and `~/home-f
 | `Ctrl+H` | opens the GitHub page of its `origin` remote (`github.com/ytyng/<folder name>` when it has none) |
 | `Ctrl+R` | opens the GitHub pull requests page of the same repository |
 
-`Esc` hides the window. Clicking a row does the same as `Enter`. Pointing at a row shows a button for each of these and one that copies the folder's path.
+`Esc` hides the window. Clicking a row does the same as `Enter`. Pointing at a row shows a button for each of these and one that copies the folder's path; some of them are in the **⋯** menu at the right end.
 
+- **⋯** → **Default action...** chooses what `Enter` and a click do for that project. **Reset to default** undoes it. The bottom of the window shows what `Enter` does for the selected project.
 - A project that is open in VSCode has its name in yellow with an **Editing** label (macOS only). **.code-workspace** marks a folder with a VSCode workspace file.
 - When the action works, the window hides and the search is cleared. When it fails, the window stays and the reason is shown at the bottom for 8 seconds. The window also hides when it loses the focus, except while an action runs or a failure is shown.
 - The list is read when the app starts. `Backspace` in the empty search field reloads it; a scan of the folders starts in the background when the last one is more than 30 seconds old, so press it again a moment later to see folders added since then.
 - Orca, Beckwell and Astragal are reached through their command line tools (`orca`, `beckwell`, `astragal`); Dagscape through `dagscape`, or on macOS the app when the command is not installed. Claude Desktop and ChatGPT are opened through their `claude://` / `codex://` links.
 
-**Settings…** in the menu bar icon's menu sets the hotkey, whether the window shows when the app starts, and whether the app starts at login.
+**Settings…** in the menu bar icon's menu sets the hotkey, whether the window shows when the app starts, whether the app starts at login, and which actions are in the **⋯** menu.
+
+The default actions and the contents of the **⋯** menu are saved in `~/.config/development-starter/config.toml`. Projects are written with `~`, so you can share the file between machines:
+
+```toml
+menu-actions = ["claude-desktop", "codex", "github", "github-prs"]
+
+[projects."~/workspace/my-project"]
+default-action = "vscode"
+```
 
 ## Tests
 
