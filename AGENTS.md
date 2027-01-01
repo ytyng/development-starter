@@ -130,6 +130,7 @@ An action on a project (launching an app, a GitHub page, copying the path) goes 
 The ⋯ button at the right end of a row's buttons opens a menu with the actions that the settings put into it, and `Default action...`.
 
 - `Default action...` switches to the list of default actions for that project. `Reset to default` removes the setting. Copying the path cannot be chosen
+- A project whose default action differs from the built-in one (`changedDefaultAction`) has a badge with its name to the right of the Editing badge, and the button of that action (the ⋯ button if the action is in the ⋯ menu) has a different background color. Writing the built-in one into `config.toml` does not count as changed
 - While the menu is open, the list and the shortcuts do not react. `↑↓` / `Tab` move between the items and Enter chooses. A click outside the menu only closes it
 - The Ctrl shortcuts of the actions in the ⋯ menu keep working
 

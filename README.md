@@ -67,7 +67,7 @@ development-starter lists the folders directly under `~/workspace` and `~/home-f
 
 `Esc` hides the window. Clicking a row does the same as `Enter`. Pointing at a row shows a button for each of these and one that copies the folder's path; some of them are in the **⋯** menu at the right end.
 
-- **⋯** → **Default action...** chooses what `Enter` and a click do for that project. **Reset to default** undoes it. The bottom of the window shows what `Enter` does for the selected project.
+- **⋯** → **Default action...** chooses what `Enter` and a click do for that project. **Reset to default** undoes it. The bottom of the window shows what `Enter` does for the selected project. A project whose default action you changed has a label with its name, and the button of that action (or **⋯**, when it is in that menu) has a different color.
 - A project that is open in VSCode has its name in yellow with an **Editing** label (macOS only). **.code-workspace** marks a folder with a VSCode workspace file.
 - When the action works, the window hides and the search is cleared. When it fails, the window stays and the reason is shown at the bottom for 8 seconds. The window also hides when it loses the focus, except while an action runs or a failure is shown.
 - The list is read when the app starts. `Backspace` in the empty search field reloads it; a scan of the folders starts in the background when the last one is more than 30 seconds old, so press it again a moment later to see folders added since then.
