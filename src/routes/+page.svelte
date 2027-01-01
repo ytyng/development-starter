@@ -8,6 +8,7 @@
     ACTIONS,
     DEFAULT_ACTION_CHOICES,
     builtinDefaultAction,
+    changedDefaultAction,
     chosenDefaultAction,
     defaultAction,
     isAvailable,
@@ -807,6 +808,7 @@
       {:else if appData && appData.projects.length > 0}
         {#if filteredProjects.length > 0}
           {#each filteredProjects as project, index}
+            {@const changedDefault = changedDefaultAction(userConfig, project)}
             <div
               data-index={index}
               class="project-row px-4 py-3 border-b border-gray-700 hover:bg-gray-800 cursor-pointer flex items-center justify-between relative"
@@ -848,6 +850,15 @@
                       >Editing</span
                     >
                   {/if}
+                  {#if changedDefault}
+                    <span
+                      data-annotate="badge-default-action"
+                      data-tooltip="Default action: {changedDefault.label}"
+                      class="flex flex-shrink-0 items-center gap-1 text-[10px] leading-none uppercase tracking-wide text-teal-200 border border-teal-200/60 rounded px-1.5 py-0.5"
+                      ><i class="bi bi-arrow-return-left" aria-hidden="true"
+                      ></i>{changedDefault.label}</span
+                    >
+                  {/if}
                 </div>
                 <div class="text-xs text-gray-400 truncate">{project.path}</div>
               </div>
@@ -884,7 +895,7 @@
                       available
                         ? action.hoverClass
                         : "opacity-30 cursor-not-allowed"
-                    }`}
+                    } ${action === changedDefault ? "bg-teal-200!" : ""}`}
                   >
                     <ActionIcon name={action.name} />
                   </button>
@@ -900,7 +911,12 @@
                     selectedIndex = index;
                     openMenu(project, e.currentTarget);
                   }}
-                  class="function-button hover:bg-gray-400!"
+                  class={`function-button hover:bg-gray-400! ${
+                    // The button of the default action is in this menu
+                    changedDefault && menuActions.includes(changedDefault)
+                      ? "bg-teal-200!"
+                      : ""
+                  }`}
                 >
                   <i class="bi bi-three-dots"></i>
                 </button>

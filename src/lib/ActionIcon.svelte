@@ -24,7 +24,14 @@
 {:else if name === "vscode"}
   <i class="bi bi-file-code-fill"></i>
 {:else if name === "beckwell"}
-  <i class="bi bi-chat-square-text-fill" style="font-size: 0.9em;"></i>
+  <!-- Beckwell's app icon in one color: small-glyph.svg of ytyng/beckwell, with the eyes and the bow tie
+       as holes instead of colors -->
+  <svg viewBox="165 110 525 620" fill="currentColor" aria-hidden="true" style="width: 0.8em; height: 0.95em;">
+    <path
+      fill-rule="evenodd"
+      d="M220 110H450C580 110 655 185 655 285C655 345 625 385 585 408C645 435 690 490 690 570C690 670 605 730 480 730H220Q165 730 165 675V165Q165 110 220 110ZM305 195a46 46 0 0 1 46 46v58a46 46 0 0 1-92 0v-58a46 46 0 0 1 46-46ZM505 195a46 46 0 0 1 46 46v58a46 46 0 0 1-92 0v-58a46 46 0 0 1 46-46ZM425 562c-48-73.6-134.4-105.6-179.2-92.8q-25.6 9.6-25.6 92.8q0 83.2 25.6 92.8c44.8 12.8 131.2-19.2 179.2-92.8ZM425 562c48-73.6 134.4-105.6 179.2-92.8q25.6 9.6 25.6 92.8q0 83.2-25.6 92.8c-44.8 12.8-131.2-19.2-179.2-92.8Z"
+    />
+  </svg>
 {:else if name === "claude-desktop"}
   <!-- Claude logo (Simple Icons, CC0) -->
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width: 0.9em; height: 0.9em;">

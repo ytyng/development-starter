@@ -71,3 +71,10 @@ export const chosenDefaultAction = (config: UserConfig, project: Project) =>
 
 export const defaultAction = (config: UserConfig, project: Project): Action =>
   chosenDefaultAction(config, project) ?? builtinDefaultAction(project);
+
+// The default action of a project, only when it differs from the built-in one. Writing the built-in one
+// into the config changes nothing, so that is not a change
+export function changedDefaultAction(config: UserConfig, project: Project) {
+  const action = defaultAction(config, project);
+  return action === builtinDefaultAction(project) ? undefined : action;
+}
